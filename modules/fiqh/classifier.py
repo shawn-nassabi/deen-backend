@@ -11,7 +11,8 @@ from typing import Literal
 from pydantic import BaseModel
 from langchain_core.messages import HumanMessage
 from core import chat_models
-from core.chat_models import make_cached_system_message
+from core.chat_models import bind_json_schema, make_cached_system_message
+from core.llm_response import LLMRefusalError, parse_structured
 from core.resilience import anthropic_retry
 
 logger = logging.getLogger(__name__)
@@ -69,48 +70,72 @@ def _build_messages(query: str) -> list:
     ]
 
 
+# DEE-72: returned when classification itself fails (exception, refusal,
+# invalid JSON, category outside FiqhCategory). Deliberately NOT a FiqhCategory
+# value nor in VALID_CATEGORIES: the chat agent routes it to a fail-closed
+# early exit so a classifier outage never sends a fiqh / unethical query to
+# the general agent.
+CLASSIFICATION_FAILED = "CLASSIFICATION_FAILED"
+
+
+def _parse_category(response) -> str:
+    """Validate the JSON-schema response; CLASSIFICATION_FAILED on any problem."""
+    try:
+        return parse_structured(response, FiqhCategory).category
+    except LLMRefusalError:
+        logger.warning("[FIQH_CLASSIFIER] model refused classification; failing closed")
+    except Exception as exc:
+        logger.warning(
+            "[FIQH_CLASSIFIER] invalid classification output; failing closed (%s)",
+            type(exc).__name__,
+        )
+    return CLASSIFICATION_FAILED
+
+
 def classify_fiqh_query(query: str) -> str:
     """
     Sync variant kept for legacy callers. Prefer `aclassify_fiqh_query` from
     inside an event loop (DEE-44).
 
     Classifies a fiqh query into one of 6 categories. Never raises — returns
-    OUT_OF_SCOPE_FIQH on any error.
+    CLASSIFICATION_FAILED on any error (DEE-72; previously OUT_OF_SCOPE_FIQH,
+    which silently bypassed FAIR-RAG).
 
     Returns one of: VALID_OBVIOUS, VALID_SMALL, VALID_LARGE, VALID_REASONER,
-                    OUT_OF_SCOPE_FIQH, UNETHICAL
+                    OUT_OF_SCOPE_FIQH, UNETHICAL, CLASSIFICATION_FAILED
     """
     try:
-        model = chat_models.get_classifier_model()
-        structured_model = model.with_structured_output(FiqhCategory)
-        result = structured_model.invoke(_build_messages(query))
-        return result.category
+        model = bind_json_schema(chat_models.get_classifier_model(), FiqhCategory)
+        response = model.invoke(_build_messages(query))
     except Exception:
-        return "OUT_OF_SCOPE_FIQH"
+        logger.error("[FIQH_CLASSIFIER] classify_fiqh_query call failed; failing closed", exc_info=True)
+        return CLASSIFICATION_FAILED
+    from core.token_telemetry import record_llm_usage
+
+    record_llm_usage("fiqh_classifier", response)
+    return _parse_category(response)
 
 
 @anthropic_retry
-async def _aclassify_fiqh_query_call(query: str) -> FiqhCategory:
-    from core.token_telemetry import UsageCallbackHandler
-
-    model = chat_models.get_classifier_model()
-    structured_model = model.with_structured_output(FiqhCategory)
-    # with_structured_output returns the parsed object (no response_metadata),
-    # so usage is captured via callback from the underlying generation.
-    return await structured_model.ainvoke(
-        _build_messages(query),
-        config={"callbacks": [UsageCallbackHandler("fiqh_classifier")]},
-    )
+async def _aclassify_fiqh_query_call(query: str):
+    # JSON-schema structured output (output_config.format) instead of
+    # with_structured_output, which forces tool_choice (a 400 on Sonnet 5.5).
+    # The raw AIMessage comes back, so usage is read from response_metadata.
+    model = bind_json_schema(chat_models.get_classifier_model(), FiqhCategory)
+    return await model.ainvoke(_build_messages(query))
 
 
 async def aclassify_fiqh_query(query: str) -> str:
     """Native async variant of `classify_fiqh_query`."""
     try:
-        result = await _aclassify_fiqh_query_call(query)
-        return result.category
+        response = await _aclassify_fiqh_query_call(query)
     except Exception:
         logger.error(
-            "[FIQH_CLASSIFIER] aclassify_fiqh_query failed after retries, falling back to OUT_OF_SCOPE_FIQH",
+            "[FIQH_CLASSIFIER] aclassify_fiqh_query failed after retries; failing closed",
             exc_info=True,
         )
-        return "OUT_OF_SCOPE_FIQH"
+        return CLASSIFICATION_FAILED
+    from core.token_telemetry import record_llm_usage
+
+    record_llm_usage("fiqh_classifier", response)
+    return _parse_category(response)

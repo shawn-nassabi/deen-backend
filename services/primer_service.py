@@ -13,6 +13,7 @@ import time
 from sqlalchemy.orm import Session
 
 from core.chat_models import get_enhancer_model
+from core.llm_response import StreamTextCollector, extract_text, is_refusal
 from core.config import NOTE_FILTER_THRESHOLD, SIGNAL_QUALITY_THRESHOLD
 from core.prompt_templates import primer_generation_messages
 from db.crud.personalized_primers import personalized_primer_crud
@@ -799,8 +800,9 @@ class PrimerService:
         # model = get_enhancer_model()
         # response = await model.ainvoke(messages)
         response = await primers_model.ainvoke(messages)
-        # Parse response
-        bullets = self._parse_llm_response(response.content)
+        # Parse response. A refusal parses as "" -> no bullets -> the caller's
+        # insufficient-bullets fallback (nothing is cached).
+        bullets = self._parse_llm_response("" if is_refusal(response) else extract_text(response))
 
         # Log generated output
         print("\n[v] LLM RESPONSE RECEIVED")
@@ -872,31 +874,34 @@ class PrimerService:
         # model = get_enhancer_model()
 
         # Stream the response and send chunks immediately
-        accumulated_content = ""
+        collector = StreamTextCollector()
         first_token_received = False
         llm_start_time = time.perf_counter()
 
         # async for chunk in model.astream(messages):
         async for chunk in primers_model.astream(messages):
-            if hasattr(chunk, 'content') and chunk.content:
+            # Only text is streamed (thinking / metadata chunks give ""),
+            # so llm_chunk content is always a str.
+            text = collector.feed(chunk)
+            if text:
                 # Log first token timing
                 if not first_token_received:
                     first_token_time = time.perf_counter() - llm_start_time
                     logger.info(f"[FIRST TOKEN] {first_token_time:.3f}s")
                     first_token_received = True
 
-                accumulated_content += chunk.content
                 # Yield the chunk immediately for real-time streaming
                 yield {
                     "type": "llm_chunk",
-                    "content": chunk.content
+                    "content": text
                 }
 
         llm_total_time = time.perf_counter() - llm_start_time
         logger.info(f"[LLM] {llm_total_time:.3f}s")
 
-        # Parse the complete response
-        bullets = self._parse_llm_response(accumulated_content)
+        # Parse the complete response. A refusal parses as "" -> no bullets ->
+        # the caller's insufficient-bullets fallback (nothing is cached).
+        bullets = self._parse_llm_response("" if collector.refused else collector.text)
 
         # Yield each parsed bullet
         for idx, bullet in enumerate(bullets):

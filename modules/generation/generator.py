@@ -1,6 +1,13 @@
 from core import utils
 from core import chat_models
 from core import prompt_templates
+from core.llm_response import (
+    LLM_EMPTY_MESSAGE,
+    LLM_REFUSAL_MESSAGE,
+    LLMEmptyResponseError,
+    LLMRefusalError,
+    answer_text,
+)
 
 def generate_response(query: str, retrieved_docs: list):
     """
@@ -18,4 +25,9 @@ def generate_response(query: str, retrieved_docs: list):
 
     response = chat_model.invoke(messages)
 
-    return response.content.strip()
+    try:
+        return answer_text(response)
+    except LLMRefusalError:
+        return LLM_REFUSAL_MESSAGE
+    except LLMEmptyResponseError:
+        return LLM_EMPTY_MESSAGE

@@ -5,8 +5,18 @@ from core import chat_models
 from core import prompt_templates
 from core.memory import amake_history, make_history
 from core.resilience import anthropic_retry
+from core.llm_response import LLMNoAnswerError, answer_text
 
 logger = logging.getLogger(__name__)
+
+
+def _text_or_fallback(response, fallback: str) -> str:
+    """Enhanced text, or `fallback` (the input) on a refusal or empty output."""
+    try:
+        return answer_text(response)
+    except LLMNoAnswerError:
+        logger.warning("[enhancer] no usable model output; using the input text")
+        return fallback
 
 
 def enhance_query(query: str, session_id: Optional[str] = None) -> str:
@@ -36,7 +46,7 @@ def enhance_query(query: str, session_id: Optional[str] = None) -> str:
     )
     response = chat_model.invoke(prompt.to_messages())
 
-    return response.content.strip()
+    return _text_or_fallback(response, query)
 
 
 @anthropic_retry
@@ -68,7 +78,7 @@ async def aenhance_query(query: str, session_id: Optional[str] = None) -> str:
     from core.token_telemetry import record_llm_usage
 
     record_llm_usage("enhancer", response)
-    return response.content.strip()
+    return _text_or_fallback(response, query)
 
 
 def enhance_elaboration_query(selected_text: str, context_text: str, hikmah_tree_name: str, lesson_name: str, lesson_summary: str) -> str:
@@ -83,9 +93,10 @@ def enhance_elaboration_query(selected_text: str, context_text: str, hikmah_tree
 
     response = chat_model.invoke(prompt.to_messages())
 
-    print("Generated enhanced query:", response.content)
+    enhanced = _text_or_fallback(response, selected_text)
+    print("Generated enhanced query")
 
-    return response.content.strip()
+    return enhanced
 
 
 @anthropic_retry
@@ -119,4 +130,4 @@ async def aenhance_elaboration_query(
     response = await _aenhance_elaboration_query_call(
         selected_text, context_text, hikmah_tree_name, lesson_name, lesson_summary,
     )
-    return response.content.strip()
+    return _text_or_fallback(response, selected_text)

@@ -4,6 +4,12 @@ from core import chat_models
 from core import prompt_templates
 from core.memory import trim_history, make_history
 from core.logging_config import setup_logging, get_memory_logger
+from core.llm_response import (
+    INCOMPLETE_ANSWER_NOTICE,
+    LLM_EMPTY_MESSAGE,
+    LLM_REFUSAL_MESSAGE,
+    StreamTextCollector,
+)
 import asyncio
 from typing import Optional
 import threading
@@ -11,6 +17,17 @@ import threading
 setup_logging()
 logger = logging.getLogger("hikmah.stream")
 memory_logger = get_memory_logger(level=logging.DEBUG)
+
+
+def _stream_tail(collector: StreamTextCollector) -> str:
+    """Text to yield after a stream ends (DEE-72): a fallback message when no
+    text arrived, the incomplete-answer notice when a refusal cut the answer
+    short, otherwise nothing."""
+    if not collector.text.strip():
+        return LLM_REFUSAL_MESSAGE if collector.refused else LLM_EMPTY_MESSAGE
+    if collector.refused:
+        return INCOMPLETE_ANSWER_NOTICE
+    return ""
 
 def generate_response_stream(query: str, retrieved_docs: list, session_id: str, target_language: str = "english"):
     """
@@ -31,10 +48,16 @@ def generate_response_stream(query: str, retrieved_docs: list, session_id: str, 
         chat_history=history_messages,
     )
 
-    # Stream chunks to caller
+    # Stream chunks to caller. Only text is yielded (thinking blocks and
+    # metadata chunks are skipped); always a str.
+    collector = StreamTextCollector()
     for chunk in chat_model.stream(messages):
-        # `chunk` is typically an AIMessageChunk or string
-        yield getattr(chunk, "content", str(chunk) if chunk is not None else "")
+        text = collector.feed(chunk)
+        if text:
+            yield text
+    tail = _stream_tail(collector)
+    if tail:
+        yield tail
 
     # After stream completes, cap history length
     hist = make_history(session_id)
@@ -107,8 +130,14 @@ def generate_elaboration_response_stream(selected_text: str, context_text: str, 
         selected_text, context_text, hikmah_tree_name, lesson_name, lesson_summary, retrieved_docs
     )
 
+    collector = StreamTextCollector()
     for chunk in chat_model.stream(messages):
-        yield getattr(chunk, "content", str(chunk) if chunk is not None else "")
+        text = collector.feed(chunk)
+        if text:
+            yield text
+    tail = _stream_tail(collector)
+    if tail:
+        yield tail
 
     if user_id:
         _schedule_hikmah_memory_update(user_id, selected_text, hikmah_tree_name, lesson_name)
@@ -144,8 +173,14 @@ async def agenerate_elaboration_response_stream(
         selected_text, context_text, hikmah_tree_name, lesson_name, lesson_summary, retrieved_docs
     )
 
+    collector = StreamTextCollector()
     async for chunk in chat_model.astream(messages):
-        yield getattr(chunk, "content", str(chunk) if chunk is not None else "")
+        text = collector.feed(chunk)
+        if text:
+            yield text
+    tail = _stream_tail(collector)
+    if tail:
+        yield tail
 
     if user_id:
         _schedule_hikmah_memory_update(user_id, selected_text, hikmah_tree_name, lesson_name)

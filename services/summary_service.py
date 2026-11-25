@@ -112,12 +112,18 @@ async def refresh_session_summary(session_id: str) -> None:
         from core import chat_models
         from core.token_telemetry import record_llm_usage
 
-        model = chat_models.get_enhancer_model()  # SMALL_LLM (Haiku), max_tokens 512
+        from core.llm_response import extract_text, is_refusal
+
+        model = chat_models.get_enhancer_model()  # SMALL_LLM, max_tokens 1024
         response = await model.ainvoke(
             [HumanMessage(content=SUMMARY_PROMPT.format(transcript=transcript))]
         )
         record_llm_usage("history_summarizer", response)
-        text = (getattr(response, "content", "") or "").strip()[:SUMMARY_MAX_CHARS]
+        if is_refusal(response):
+            # Store nothing; the previous summary (if any) stays in place.
+            logger.debug("Session summary refused by model", extra={"session_id": session_id})
+            return
+        text = extract_text(response).strip()[:SUMMARY_MAX_CHARS]
         if text:
             client = memory._get_async_redis()
             await client.set(

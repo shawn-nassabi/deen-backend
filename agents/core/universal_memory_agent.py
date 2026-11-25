@@ -13,6 +13,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), '..', '..'))
 from agents.models.user_memory_models import UserMemoryProfile
 from agents.prompts.memory_prompts import chat_memory_analysis_prompt
 from core.chat_models import get_generator_model
+from core.llm_response import extract_text, is_refusal
 from .memory_consolidator import MemoryConsolidator
 from services.memory_service import MemoryService
 from services.consolidation_service import ConsolidationService
@@ -337,9 +338,11 @@ class UniversalMemoryAgent:
             prompt_template.format_messages(**prompt_input)
         )
         
-        # Parse the JSON response
+        # Parse the JSON response. Text is read once; a refusal reads as ""
+        # so json.loads falls into the JSONDecodeError fallback below.
+        response_text = "" if is_refusal(response) else extract_text(response)
         try:
-            response_content = response.content
+            response_content = response_text
             
             # Debug: Print the raw response
             logger.debug("Raw LLM response", extra={"snippet": response_content[:200]})
@@ -358,7 +361,7 @@ class UniversalMemoryAgent:
             return analysis_result
         except json.JSONDecodeError as e:
             logger.warning("JSON parsing failed", extra={"error": str(e)})
-            logger.debug("Full response content", extra={"content": response.content[:500]})
+            logger.debug("Full response content", extra={"content": response_text[:500]})
             # Fallback if JSON parsing fails
             return {
                 "should_update_memory": False,

@@ -13,6 +13,7 @@ from langchain_core.messages import HumanMessage
 from core import chat_models
 from core.chat_models import make_cached_system_message
 from core.resilience import anthropic_retry
+from core.llm_response import answer_text
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +81,7 @@ def decompose_query(query: str) -> list[str]:
     try:
         model = chat_models.get_classifier_model()
         response = model.invoke(_build_messages(query))
-        return _parse_subqueries(response.content.strip(), query)
+        return _parse_subqueries(answer_text(response), query)
     except Exception:
         return [query]
 
@@ -98,7 +99,7 @@ async def adecompose_query(query: str) -> list[str]:
         from core.token_telemetry import record_llm_usage
 
         record_llm_usage("fiqh_decomposer", response)
-        return _parse_subqueries(response.content.strip(), query)
+        return _parse_subqueries(answer_text(response), query)
     except Exception:
         logger.error(
             "[FIQH_DECOMPOSER] adecompose_query failed after retries, falling back to original query",

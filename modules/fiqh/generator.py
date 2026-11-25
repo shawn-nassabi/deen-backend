@@ -13,6 +13,7 @@ import re
 
 from langchain_core.messages import HumanMessage
 from core import chat_models
+from core import llm_response
 from core.chat_models import make_cached_system_message
 from core.resilience import anthropic_retry
 from modules.fiqh.sea import SEAResult
@@ -23,6 +24,13 @@ FATWA_DISCLAIMER = (
     "\n\n---\n"
     "Note: This is based on Ayatollah Sistani's published rulings. "
     "For a definitive ruling, consult a qualified jurist or Sistani's official office."
+)
+
+# Shown when no answer could be generated (error, refusal, empty output).
+# Callers append FATWA_DISCLAIMER; no Sources section goes with it.
+GENERATION_FAILED_MESSAGE = (
+    "I was unable to generate an answer from the retrieved evidence. "
+    "Please consult Sistani's official resources at sistani.org or contact his office directly."
 )
 
 INSUFFICIENT_WARNING = (
@@ -116,16 +124,11 @@ def generate_answer(
             query=query,
             evidence=_format_evidence(docs),
         ))
-        return _post_process_answer(response.content.strip(), docs, is_sufficient)
+        return _post_process_answer(llm_response.answer_text(response), docs, is_sufficient)
 
     except Exception as e:
         logger.error("[FIQH_GENERATOR] generate_answer error: %s", e)
-        fallback = (
-            "I was unable to generate an answer from the retrieved evidence. "
-            "Please consult Sistani's official resources at sistani.org or contact his office directly."
-            + FATWA_DISCLAIMER
-        )
-        return fallback
+        return GENERATION_FAILED_MESSAGE + FATWA_DISCLAIMER
 
 
 @anthropic_retry
@@ -149,14 +152,10 @@ async def agenerate_answer(
         from core.token_telemetry import record_llm_usage
 
         record_llm_usage("fiqh_generator", response)
-        return _post_process_answer(response.content.strip(), docs, is_sufficient)
+        return _post_process_answer(llm_response.answer_text(response), docs, is_sufficient)
     except Exception:
         logger.error(
             "[FIQH_GENERATOR] agenerate_answer failed after retries",
             exc_info=True,
         )
-        return (
-            "I was unable to generate an answer from the retrieved evidence. "
-            "Please consult Sistani's official resources at sistani.org or contact his office directly."
-            + FATWA_DISCLAIMER
-        )
+        return GENERATION_FAILED_MESSAGE + FATWA_DISCLAIMER
