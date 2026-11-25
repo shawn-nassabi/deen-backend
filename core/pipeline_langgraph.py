@@ -476,6 +476,7 @@ async def chat_pipeline_streaming_agentic(
                 yield sse_event("status", {"step": "generate_fiqh_response", "message": "Preparing fiqh answer..."})
 
                 fiqh_docs = final_state.get("fiqh_filtered_docs", [])
+                fiqh_answer_failed = False
                 sea_result = final_state.get("fiqh_sea_result")
                 is_sufficient = getattr(sea_result, "verdict", "INSUFFICIENT") == "SUFFICIENT"
 
@@ -511,24 +512,35 @@ async def chat_pipeline_streaming_agentic(
                     usage_tracker.commit()
 
                     answer_text = "".join(response_tokens).strip()
+                    # Text to persist when it must differ from what was streamed
+                    # (refused partial ruling); None = persist the streamed text.
+                    persisted_override = None
 
                     if not answer_text:
                         # Refusal or empty output with no text: never an empty
                         # answer or an invented ruling. No Sources, no
-                        # insufficient warning; the disclaimer stays.
+                        # insufficient warning; the disclaimer stays. The
+                        # fiqh_references event is skipped below, as on the
+                        # existing no-docs fallback.
                         answer_text = GENERATION_FAILED_MESSAGE + FATWA_DISCLAIMER
+                        fiqh_answer_failed = True
                         yield sse_event("response_chunk", {"token": answer_text})
                     else:
                         if text_collector.refused:
                             # Already-streamed text cannot be withdrawn without
                             # changing the SSE contract: mark it incomplete.
+                            # The refused partial ruling is NOT persisted: history
+                            # gets the same failure text as the non-streaming node,
+                            # so it never feeds later turns (DEE-72 review).
                             yield sse_event("response_chunk", {"token": INCOMPLETE_ANSWER_NOTICE})
                             answer_text += INCOMPLETE_ANSWER_NOTICE
+                            persisted_override = GENERATION_FAILED_MESSAGE + FATWA_DISCLAIMER
 
                         # Post-process: append ## Sources, optional insufficient warning,
                         # fatwa disclaimer. assistant_text is assembled in the SAME
                         # order the chunks are streamed, so a session reloaded from
-                        # history reads identically to the live stream (review fix).
+                        # history reads identically to the live stream (review fix)
+                        # — except a refused partial ruling (persisted_override above).
                         references_section = _build_references_section(answer_text, fiqh_docs)
                         if references_section:
                             yield sse_event("response_chunk", {"token": references_section})
@@ -541,7 +553,7 @@ async def chat_pipeline_streaming_agentic(
                         yield sse_event("response_chunk", {"token": FATWA_DISCLAIMER})
                         answer_text += FATWA_DISCLAIMER
 
-                    assistant_text = answer_text
+                    assistant_text = persisted_override or answer_text
                     yield sse_event("response_end", {})
 
                 # Persist fiqh answer to conversation history
@@ -554,8 +566,9 @@ async def chat_pipeline_streaming_agentic(
                     )
                     history_written = True
 
-                # Emit fiqh_references SSE event (D-14, INTG-05)
-                if fiqh_docs:
+                # Emit fiqh_references SSE event (D-14, INTG-05). Skipped when
+                # the answer was replaced entirely by the failure message.
+                if fiqh_docs and not fiqh_answer_failed:
                     fiqh_json = format_fiqh_references_as_json(fiqh_docs)
                     yield sse_event("fiqh_references", {"references": fiqh_json})
 

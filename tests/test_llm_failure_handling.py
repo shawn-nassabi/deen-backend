@@ -920,14 +920,36 @@ class TestStreamingGeneratorRefusal:
         assert streamed.startswith("Wudu is broken [1].")
         assert notice_at < sources_at < warning_at
         assert streamed.endswith(FATWA_DISCLAIMER)
-        assert stored == streamed
+        # The refused partial ruling is never persisted (review fix): history
+        # gets the same failure text as the non-streaming node.
+        from modules.fiqh.generator import GENERATION_FAILED_MESSAGE
+
+        assert stored == GENERATION_FAILED_MESSAGE + FATWA_DISCLAIMER
+        assert "Wudu is broken" not in stored
+        assert any(e == "fiqh_references" for e, _ in events)
 
     @pytest.mark.asyncio
-    async def test_fiqh_event_sequence_unchanged_by_refusal(self):
-        normal, _, _ = await _run_stream_with_state(_fiqh_state(), "generate_fiqh_response", _stream_chunks("Ans [1]."))
-        refused, _, _ = await _run_stream_with_state(_fiqh_state(), "generate_fiqh_response", _stream_chunks(stop_reason="refusal"))
-        assert _types(normal) == _types(refused)
+    async def test_fiqh_event_sequence_on_refusal(self):
+        normal, _, normal_stored = await _run_stream_with_state(
+            _fiqh_state(), "generate_fiqh_response", _stream_chunks("Ans [1]."))
+        partial, _, _ = await _run_stream_with_state(
+            _fiqh_state(), "generate_fiqh_response", _stream_chunks("Ans [1].", stop_reason="refusal"))
+        refused, _, _ = await _run_stream_with_state(
+            _fiqh_state(), "generate_fiqh_response", _stream_chunks(stop_reason="refusal"))
+        empty, _, _ = await _run_stream_with_state(
+            _fiqh_state(), "generate_fiqh_response", _stream_chunks())
+        # Non-failure turn: unchanged sequence, references included, and the
+        # persisted text is the streamed answer.
+        assert "fiqh_references" in _types(normal)
         assert _types(normal)[-1] == "done"
+        assert normal_stored.startswith("Ans [1].")
+        # Refused after text: same sequence as a normal turn.
+        assert _types(partial) == _types(normal)
+        # Answer replaced entirely by the failure message: no fiqh_references,
+        # otherwise the same sequence.
+        expected = [t for t in _types(normal) if t != "fiqh_references"]
+        assert _types(refused) == expected
+        assert _types(empty) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -1043,3 +1065,92 @@ class TestPlannerRefusal:
         assert chunks == [LLM_REFUSAL_MESSAGE]
         assert [e for e, _ in events][-2:] == ["response_end", "done"]
         assert persisted.await_args.kwargs["assistant_text"] == LLM_REFUSAL_MESSAGE
+
+
+# ---------------------------------------------------------------------------
+# Review fixes: classifier refusal takes the UNETHICAL decline route
+# ---------------------------------------------------------------------------
+
+UNETHICAL_FALLBACK = "I'm unable to answer this question as it involves something harmful or unethical."
+
+
+def _classifier_refusal_patches(stack: ExitStack, decline_response):
+    """The fiqh classifier call is refused; the UNETHICAL decline call (also
+    get_classifier_model) returns `decline_response`."""
+    from core import chat_models
+
+    calls = {"n": 0}
+    classifier_refusal = _refusal('{"category": "VALID_SMALL"}')
+
+    class _Model(_FakeModel):
+        async def ainvoke(self, messages, *a, **k):
+            calls["n"] += 1
+            return classifier_refusal if calls["n"] == 1 else decline_response
+
+    async def intent(q, s=None):
+        return "islamic"
+
+    _NeverCalledPlanner.calls = 0
+    stack.enter_context(patch("modules.classification.classifier.aclassify_intent", intent))
+    stack.enter_context(patch.object(chat_models, "get_classifier_model", lambda: _Model()))
+    stack.enter_context(patch("agents.core.chat_agent.ChatAnthropic", _NeverCalledPlanner))
+    persisted = AsyncMock()
+    stack.enter_context(patch("services.chat_persistence_service.aappend_turn_to_runtime_history", persisted))
+    return persisted, calls
+
+
+class TestClassifierRefusalRoute:
+    @pytest.mark.asyncio
+    async def test_node_routes_refusal_as_unethical(self):
+        from agents.core.chat_agent import ChatAgent
+        from agents.state.chat_state import create_initial_state
+
+        with ExitStack() as stack:
+            _classifier_refusal_patches(stack, _refusal())
+            agent = object.__new__(ChatAgent)
+            result = await agent._fiqh_classification_node(create_initial_state("q", "s"))
+        assert result["fiqh_category"] == "UNETHICAL"
+        assert result["is_fiqh"] is False
+        state = create_initial_state("q", "s")
+        state.update(result)
+        assert _router()(state) == "exit"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("decline,expected", [
+        (_refusal(), UNETHICAL_FALLBACK),                 # decline call refused too -> constant
+        (_listmsg("I can't help with that."), "I can't help with that."),
+    ])
+    async def test_streaming(self, decline, expected):
+        from core.pipeline_langgraph import chat_pipeline_streaming_agentic
+
+        with ExitStack() as stack:
+            persisted, calls = _classifier_refusal_patches(stack, decline)
+            events = await _drain(await chat_pipeline_streaming_agentic(
+                user_query="refused question", session_id="cr-stream"))
+        assert [d["token"] for e, d in events if e == "response_chunk"] == [expected]
+        assert [e for e, _ in events][-2:] == ["response_end", "done"]
+        assert EARLY_EXIT_FIQH_UNAVAILABLE not in json.dumps([d for _, d in events])
+        assert _NeverCalledPlanner.calls == 0
+        assert calls["n"] == 2  # classifier + the existing decline call, nothing else
+        assert persisted.await_args.kwargs["assistant_text"] == expected
+
+    @pytest.mark.asyncio
+    async def test_non_streaming(self):
+        from core.pipeline_langgraph import chat_pipeline_agentic
+
+        with ExitStack() as stack:
+            _classifier_refusal_patches(stack, _refusal())
+            out = await chat_pipeline_agentic(user_query="refused question", session_id="cr-nonstream")
+        assert out["response"] == UNETHICAL_FALLBACK
+        assert _NeverCalledPlanner.calls == 0
+
+
+@pytest.mark.parametrize("raw,model,has_thinking", [
+    ("  claude-sonnet-5-5 ", "claude-sonnet-5-5", True),
+    ("claude-sonnet-4-6\n", "claude-sonnet-4-6", False),
+])
+def test_agent_model_id_stripped_once(raw, model, has_thinking):
+    payload = _agent_payload(_make_agent(raw), [HumanMessage(content="hi")])
+    assert payload["model"] == model
+    assert ("thinking" in payload) is has_thinking
+    assert ("temperature" in payload) is (not has_thinking)

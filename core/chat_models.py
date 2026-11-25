@@ -39,9 +39,10 @@ def make_cached_system_message(text: str) -> SystemMessage:
 # previous 18-attempt worst case.
 _ANTHROPIC_MAX_RETRIES = 2
 _ANTHROPIC_TIMEOUT_S = 60
-# DEE-72: the generator gets a longer timeout. An answer that fit in 4096
-# tokens on Sonnet 4.6 is ~5,300 tokens on the 5.5 tokenizer, which can take
-# longer than 60s on the non-streaming path; gunicorn allows 180s.
+# DEE-72: the generator and SEA get a longer timeout. An answer that fit in
+# 4096 tokens on Sonnet 4.6 is ~5,300 tokens on the 5.5 tokenizer, and SEA's
+# 6000-token JSON can take longer than 60s too (both non-streaming);
+# gunicorn allows 180s.
 _GENERATOR_TIMEOUT_S = 120
 
 
@@ -161,10 +162,11 @@ def get_sea_model():
     max_tokens 6000: SEAResult JSON includes per-finding citation quotes that
     scale with evidence volume (20+ docs exceeded the classifier's 2048), and
     the 5.5 tokenizer uses ~30% more tokens. A truncated JSON fails validation
-    and falls back to INSUFFICIENT.
+    and falls back to INSUFFICIENT. Timeout 120s, like the generator
+    (6000 tokens may not fit in 60s).
     """
     from core.config import LARGE_LLM
-    return _build_model(LARGE_LLM, 6000)
+    return _build_model(LARGE_LLM, 6000, timeout=_GENERATOR_TIMEOUT_S)
 
 
 def get_translator_model():

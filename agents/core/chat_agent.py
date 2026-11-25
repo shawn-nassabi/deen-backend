@@ -107,8 +107,11 @@ class ChatAgent:
         self.compiled_graph = self.graph.compile(checkpointer=self.checkpointer)
 
     def _create_llm_with_tools(self):
+        # Client-overridable; strip once so the id sent and the id the
+        # settings table matches are the same.
+        agent_model = (self.config.model.agent_model or "").strip()
         llm = ChatAnthropic(
-            model=self.config.model.agent_model,
+            model=agent_model,
             api_key=ANTHROPIC_API_KEY,
             max_tokens=self.config.model.max_tokens,
             # Token-cost DEE-60 Phase 4: SDK retries 5 -> 2 (calls are also
@@ -118,7 +121,7 @@ class ChatAgent:
             # DEE-72: thinking / effort / temperature only where the model
             # accepts them (agent_model is client-overridable).
             **anthropic_request_kwargs(
-                self.config.model.agent_model,
+                agent_model,
                 temperature=self.config.model.temperature,
             ),
         )

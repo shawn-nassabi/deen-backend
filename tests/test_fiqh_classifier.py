@@ -97,8 +97,6 @@ class TestClassifyFiqhQuery:
         assert result == CLASSIFICATION_FAILED
 
     @pytest.mark.parametrize("response", [
-        _msg(_category_json("VALID_SMALL"), stop_reason="refusal"),
-        _msg([], stop_reason="refusal"),
         _msg('{"category": "VALID_SMALL"'),       # truncated JSON
         _msg("VALID_SMALL"),                      # not JSON
         _msg(_category_json("SOMETHING_ELSE")),   # outside the Literal
@@ -108,6 +106,17 @@ class TestClassifyFiqhQuery:
         with patch("modules.fiqh.classifier.chat_models.get_classifier_model",
                    return_value=_mock_classifier_model(response)):
             assert classify_fiqh_query("q") == CLASSIFICATION_FAILED
+
+    @pytest.mark.parametrize("response", [
+        _msg(_category_json("VALID_SMALL"), stop_reason="refusal"),
+        _msg([], stop_reason="refusal"),
+    ])
+    def test_refusal_routes_as_unethical(self, response):
+        # A refusal is not an outage ("try again" would repeat forever): it
+        # takes the UNETHICAL decline route, never the general agent.
+        with patch("modules.fiqh.classifier.chat_models.get_classifier_model",
+                   return_value=_mock_classifier_model(response)):
+            assert classify_fiqh_query("q") == "UNETHICAL"
 
     def test_never_raises(self):
         with patch("modules.fiqh.classifier.chat_models.get_classifier_model",
@@ -137,7 +146,6 @@ class TestAclassifyFiqhQuery:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("response", [
-        _msg(_category_json("VALID_SMALL"), stop_reason="refusal"),
         _msg('{"category":'),
         _msg(_category_json("NOPE")),
     ])
@@ -145,6 +153,16 @@ class TestAclassifyFiqhQuery:
         with patch("modules.fiqh.classifier.chat_models.get_classifier_model",
                    return_value=_mock_classifier_model(response)):
             assert await aclassify_fiqh_query("q") == CLASSIFICATION_FAILED
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("response", [
+        _msg(_category_json("VALID_SMALL"), stop_reason="refusal"),
+        _msg([], stop_reason="refusal"),
+    ])
+    async def test_refusal_routes_as_unethical(self, response):
+        with patch("modules.fiqh.classifier.chat_models.get_classifier_model",
+                   return_value=_mock_classifier_model(response)):
+            assert await aclassify_fiqh_query("q") == "UNETHICAL"
 
     @pytest.mark.asyncio
     async def test_fails_closed_on_exception(self):
@@ -170,7 +188,7 @@ class TestAclassifyFiqhQuery:
         try:
             with patch("modules.fiqh.classifier.chat_models.get_classifier_model",
                        return_value=_mock_classifier_model(_msg("", stop_reason="refusal"))):
-                assert classify_fiqh_query("q") == CLASSIFICATION_FAILED
+                assert classify_fiqh_query("q") == "UNETHICAL"
             usage = snapshot_usage()
         finally:
             restore_usage_accumulator(token)

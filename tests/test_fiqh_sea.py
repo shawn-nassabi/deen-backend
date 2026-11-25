@@ -193,7 +193,7 @@ class TestAssessEvidence:
         assert isinstance(result, SEAResult)
         assert result.verdict == "INSUFFICIENT"
 
-    def test_uses_with_structured_output(self):
+    def test_binds_json_schema_output_and_not_with_structured_output(self):
         """DEE-72: assess_evidence binds a JSON-schema output_config.format for
         SEAResult and never calls with_structured_output (forced tool_choice)."""
         expected = SEAResult(

@@ -79,11 +79,17 @@ CLASSIFICATION_FAILED = "CLASSIFICATION_FAILED"
 
 
 def _parse_category(response) -> str:
-    """Validate the JSON-schema response; CLASSIFICATION_FAILED on any problem."""
+    """Validate the JSON-schema response.
+
+    A refusal is not an outage: retrying would repeat it forever, so it takes
+    the UNETHICAL route (the existing decline path; never the general agent).
+    Invalid JSON or a category outside FiqhCategory -> CLASSIFICATION_FAILED.
+    """
     try:
         return parse_structured(response, FiqhCategory).category
     except LLMRefusalError:
-        logger.warning("[FIQH_CLASSIFIER] model refused classification; failing closed")
+        logger.warning("[FIQH_CLASSIFIER] model refused classification; routing as UNETHICAL")
+        return "UNETHICAL"
     except Exception as exc:
         logger.warning(
             "[FIQH_CLASSIFIER] invalid classification output; failing closed (%s)",
@@ -99,7 +105,7 @@ def classify_fiqh_query(query: str) -> str:
 
     Classifies a fiqh query into one of 6 categories. Never raises — returns
     CLASSIFICATION_FAILED on any error (DEE-72; previously OUT_OF_SCOPE_FIQH,
-    which silently bypassed FAIR-RAG).
+    which silently bypassed FAIR-RAG). A model refusal returns UNETHICAL.
 
     Returns one of: VALID_OBVIOUS, VALID_SMALL, VALID_LARGE, VALID_REASONER,
                     OUT_OF_SCOPE_FIQH, UNETHICAL, CLASSIFICATION_FAILED

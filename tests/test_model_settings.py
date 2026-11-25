@@ -156,7 +156,7 @@ def test_small_rolled_back_alone(monkeypatch):
     "getter,max_tokens,timeout",
     [
         ("get_generator_model", 8000, 120),
-        ("get_sea_model", 6000, 60),
+        ("get_sea_model", 6000, 120),
         ("get_translator_model", 2048, 60),
         ("get_enhancer_model", 1024, 60),
         ("get_classifier_model", 2048, 60),
