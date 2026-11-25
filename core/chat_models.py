@@ -1,5 +1,11 @@
+import re
+from typing import Any, Optional
+
+import anthropic
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import SystemMessage
+from pydantic import BaseModel
+
 from core.config import ANTHROPIC_API_KEY
 
 
@@ -12,10 +18,10 @@ def make_cached_system_message(text: str) -> SystemMessage:
     through LangChain's Anthropic integration.
 
     The cache_control breakpoint tells Anthropic to cache everything up to and including
-    this message as a single prefix (tools + system prompt). Minimum cacheable prefix
-    for claude-sonnet-4-6 is 1024 tokens per current Anthropic docs (the old 2048 note
-    here was stale) — treat runtime `cache_creation_input_tokens > 0` as ground truth.
-    Prefixes below the minimum silently don't cache.
+    this message as a single prefix (tools + system prompt). The minimum cacheable
+    prefix depends on the model (Sonnet 4.6: 1024 tokens; Sonnet 5.5 and Haiku 5.5:
+    512; Haiku 4.5: 4096) — treat runtime `cache_creation_input_tokens > 0` as ground
+    truth. Prefixes below the minimum silently don't cache.
     """
     return SystemMessage(content=[
         {
@@ -33,70 +39,139 @@ def make_cached_system_message(text: str) -> SystemMessage:
 # previous 18-attempt worst case.
 _ANTHROPIC_MAX_RETRIES = 2
 _ANTHROPIC_TIMEOUT_S = 60
+# DEE-72: the generator gets a longer timeout. An answer that fit in 4096
+# tokens on Sonnet 4.6 is ~5,300 tokens on the 5.5 tokenizer, which can take
+# longer than 60s on the non-streaming path; gunicorn allows 180s.
+_GENERATOR_TIMEOUT_S = 120
+
+
+# --- Per-model request settings (DEE-72) ------------------------------------
+#
+# The ONE place that decides which request settings a model gets. Either of
+# LARGE_LLM / SMALL_LLM (and a client's agent_model override) may name any of
+# these, so the settings are keyed by model, never by slot.
+#
+#   claude-sonnet-5-5   thinking between_tools (its thinking-off setting),
+#                       effort SONNET_5_5_EFFORT, no sampling parameters
+#   claude-haiku-5-5    thinking disabled, effort HAIKU_5_5_EFFORT,
+#                       no sampling parameters
+#   claude-sonnet-4-6   nothing extra; temperature only when a caller asks
+#   claude-haiku-4-5    (with or without date suffix) same as Sonnet 4.6
+#   anything else       nothing at all — omitting a setting is always valid,
+#                       sending a wrong one is a 400.
+_SONNET_5_5 = "claude-sonnet-5-5"
+_HAIKU_5_5 = "claude-haiku-5-5"
+_SAMPLING_OK = re.compile(r"^(claude-sonnet-4-6|claude-haiku-4-5(-\d{8})?)$")
+
+
+def anthropic_request_kwargs(model: str, *, temperature: Optional[float] = None) -> dict:
+    """Return the ChatAnthropic constructor kwargs (beyond model/api_key/
+    max_tokens/retries/timeout) that `model` accepts.
+
+    Returns fresh dicts on every call (callers may mutate them). Effort is read
+    from core.config at call time and travels in model_kwargs["output_config"].
+    `temperature` is passed through only to models that accept sampling
+    parameters; it is silently dropped for the 5.5 models and unknown models.
+    """
+    import core.config as config
+
+    name = (model or "").strip()
+    if name == _SONNET_5_5:
+        return {
+            "thinking": {"type": "between_tools"},
+            "model_kwargs": {"output_config": {"effort": config.SONNET_5_5_EFFORT}},
+        }
+    if name == _HAIKU_5_5:
+        return {
+            "thinking": {"type": "disabled"},
+            "model_kwargs": {"output_config": {"effort": config.HAIKU_5_5_EFFORT}},
+        }
+    if _SAMPLING_OK.match(name) and temperature is not None:
+        return {"temperature": temperature}
+    return {}
+
+
+def bind_json_schema(model: Any, schema: type[BaseModel]):
+    """Bind JSON-schema structured output (`output_config.format`) to `model`.
+
+    Replaces `with_structured_output`, which forces tool_choice (a 400 on
+    Sonnet 5.5). `model.bind(output_config=...)` REPLACES the model's
+    model_kwargs["output_config"], so the existing effort setting is merged
+    in. The returned Runnable yields an AIMessage whose text is the JSON;
+    parse it with core.llm_response.parse_structured. Tolerates test doubles
+    whose model_kwargs is not a dict.
+    """
+    model_kwargs = getattr(model, "model_kwargs", None)
+    existing = model_kwargs.get("output_config") if isinstance(model_kwargs, dict) else None
+    output_config = dict(existing) if isinstance(existing, dict) else {}
+    output_config["format"] = {
+        "type": "json_schema",
+        "schema": anthropic.transform_schema(schema),
+    }
+    return model.bind(output_config=output_config)
+
+
+def _build_model(
+    model: str,
+    max_tokens: int,
+    *,
+    temperature: Optional[float] = None,
+    timeout: int = _ANTHROPIC_TIMEOUT_S,
+) -> ChatAnthropic:
+    return ChatAnthropic(
+        model=model,
+        api_key=ANTHROPIC_API_KEY,
+        max_tokens=max_tokens,
+        max_retries=_ANTHROPIC_MAX_RETRIES,
+        timeout=timeout,
+        **anthropic_request_kwargs(model, temperature=temperature),
+    )
 
 
 def get_generator_model():
-    """Returns ChatAnthropic for long-form generation (fiqh answers, general responses)."""
+    """Returns ChatAnthropic for long-form generation (fiqh answers, general responses).
+
+    max_tokens 8000: a benchmark answer reached 4,090 tokens on Sonnet 4.6, and
+    the 5.5 tokenizer uses ~30% more tokens for the same text. Timeout 120s
+    (see _GENERATOR_TIMEOUT_S).
+    """
     from core.config import LARGE_LLM
-    return ChatAnthropic(
-        model=LARGE_LLM,
-        api_key=ANTHROPIC_API_KEY,
-        max_tokens=4096,
-        max_retries=_ANTHROPIC_MAX_RETRIES,
-        timeout=_ANTHROPIC_TIMEOUT_S,
-    )
+    return _build_model(LARGE_LLM, 8000, timeout=_GENERATOR_TIMEOUT_S)
 
 
 def get_enhancer_model():
-    """Returns ChatAnthropic for query enhancement (short rewrites)."""
+    """Returns ChatAnthropic for query enhancement, history summaries and primers.
+
+    max_tokens 1024: non-Latin scripts and primer JSON could hit the old 512
+    cap on the 5.5 tokenizer.
+    """
     from core.config import SMALL_LLM
-    return ChatAnthropic(
-        model=SMALL_LLM,
-        api_key=ANTHROPIC_API_KEY,
-        max_tokens=512,
-        max_retries=_ANTHROPIC_MAX_RETRIES,
-        timeout=_ANTHROPIC_TIMEOUT_S,
-    )
+    return _build_model(SMALL_LLM, 1024)
 
 
 def get_classifier_model():
     """Returns ChatAnthropic for fiqh classification and decomposition (short outputs)."""
     from core.config import LARGE_LLM
-    return ChatAnthropic(
-        model=LARGE_LLM,
-        api_key=ANTHROPIC_API_KEY,
-        max_tokens=2048,
-        max_retries=_ANTHROPIC_MAX_RETRIES,
-        timeout=_ANTHROPIC_TIMEOUT_S,
-    )
+    return _build_model(LARGE_LLM, 2048)
 
 
 def get_sea_model():
     """Returns ChatAnthropic for SEA (Structured Evidence Assessment).
 
-    Uses max_tokens=4096 because SEAResult structured output includes
-    per-finding citation quotes that scale with evidence volume.  With 20+
-    docs the output easily exceeds the 2048 budget of get_classifier_model(),
-    causing a max_tokens truncation that breaks the output parser.
+    max_tokens 6000: SEAResult JSON includes per-finding citation quotes that
+    scale with evidence volume (20+ docs exceeded the classifier's 2048), and
+    the 5.5 tokenizer uses ~30% more tokens. A truncated JSON fails validation
+    and falls back to INSUFFICIENT.
     """
     from core.config import LARGE_LLM
-    return ChatAnthropic(
-        model=LARGE_LLM,
-        api_key=ANTHROPIC_API_KEY,
-        max_tokens=4096,
-        max_retries=_ANTHROPIC_MAX_RETRIES,
-        timeout=_ANTHROPIC_TIMEOUT_S,
-    )
+    return _build_model(LARGE_LLM, 6000)
 
 
 def get_translator_model():
-    """Returns ChatAnthropic bound to temperature=0 for deterministic translation."""
+    """Returns ChatAnthropic for translation.
+
+    Asks for temperature=0 (deterministic) — sent only to models that accept
+    sampling parameters (Sonnet 4.6 / Haiku 4.5), dropped on the 5.5 models.
+    """
     from core.config import LARGE_LLM
-    base = ChatAnthropic(
-        model=LARGE_LLM,
-        api_key=ANTHROPIC_API_KEY,
-        max_tokens=1024,
-        max_retries=_ANTHROPIC_MAX_RETRIES,
-        timeout=_ANTHROPIC_TIMEOUT_S,
-    )
-    return base.bind(temperature=0)
+    return _build_model(LARGE_LLM, 2048, temperature=0)

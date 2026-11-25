@@ -34,6 +34,29 @@ SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
 LARGE_LLM = os.getenv("LARGE_LLM", "claude-sonnet-4-6")
 SMALL_LLM = os.getenv("SMALL_LLM", "claude-haiku-4-5-20251001")
 
+# Effort for the 5.5 models (DEE-72), keyed by MODEL rather than by slot
+# because LARGE_LLM and SMALL_LLM may each name either model. Thinking is off
+# on both (Sonnet 5.5: between_tools, Haiku 5.5: disabled), which the API
+# only allows at effort high or below, so "max" is rejected here.
+# Empty / unset = the default. Read by core.chat_models.anthropic_request_kwargs.
+_ALLOWED_5_5_EFFORTS = ("low", "medium", "high")
+
+
+def _effort_setting(env_var: str, default: str) -> str:
+    value = (os.getenv(env_var) or "").strip().lower()
+    if not value:
+        return default
+    if value not in _ALLOWED_5_5_EFFORTS:
+        raise ValueError(
+            f"Invalid {env_var}={value!r}: must be one of {', '.join(_ALLOWED_5_5_EFFORTS)} "
+            "(thinking is off on the 5.5 models, which requires effort high or below)."
+        )
+    return value
+
+
+SONNET_5_5_EFFORT = _effort_setting("SONNET_5_5_EFFORT", "high")
+HAIKU_5_5_EFFORT = _effort_setting("HAIKU_5_5_EFFORT", "medium")
+
 # Database Configuration
 DATABASE_URL = os.getenv("DATABASE_URL")
 ASYNC_DATABASE_URL = os.getenv("ASYNC_DATABASE_URL")

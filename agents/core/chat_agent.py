@@ -36,7 +36,7 @@ from core import utils
 from core.config import ANTHROPIC_API_KEY
 import logging
 from core.context import correlation_id as correlation_id_ctx
-from core.chat_models import make_cached_system_message
+from core.chat_models import anthropic_request_kwargs, make_cached_system_message
 from core.token_telemetry import record_llm_usage
 
 logger = logging.getLogger(__name__)
@@ -97,12 +97,17 @@ class ChatAgent:
         llm = ChatAnthropic(
             model=self.config.model.agent_model,
             api_key=ANTHROPIC_API_KEY,
-            temperature=self.config.model.temperature,
             max_tokens=self.config.model.max_tokens,
             # Token-cost DEE-60 Phase 4: SDK retries 5 -> 2 (calls are also
             # wrapped in @anthropic_retry x2 => worst case 6 attempts, not 18).
             max_retries=2,
             timeout=60,
+            # DEE-72: thinking / effort / temperature only where the model
+            # accepts them (agent_model is client-overridable).
+            **anthropic_request_kwargs(
+                self.config.model.agent_model,
+                temperature=self.config.model.temperature,
+            ),
         )
         # Build a bind_tools list with the last tool replaced by the cached Anthropic dict.
         # self.tools keeps callable objects for ToolNode; this list is only for bind_tools.
