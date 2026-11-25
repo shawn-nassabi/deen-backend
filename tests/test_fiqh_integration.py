@@ -301,19 +301,26 @@ class TestFiqhRouting:
             result = router(s)
             assert result == "fiqh", f"Expected 'fiqh' for {category}, got {result}"
 
-    def test_out_of_scope_routes_to_exit(self):
-        """OUT_OF_SCOPE_FIQH and UNETHICAL route to 'exit'."""
+    def test_out_of_scope_routes_to_continue(self):
+        """OUT_OF_SCOPE_FIQH (general Islamic question) routes to the general agent."""
         router = self._get_router()
-        for category in ["OUT_OF_SCOPE_FIQH", "UNETHICAL"]:
-            s = create_initial_state("q", "s")
-            s["fiqh_category"] = category
-            result = router(s)
-            assert result == "exit", f"Expected 'exit' for {category}, got {result}"
+        s = create_initial_state("Who was Imam Ali?", "s")
+        s["fiqh_category"] = "OUT_OF_SCOPE_FIQH"
+        assert router(s) == "continue"
 
-    def test_empty_category_routes_to_continue(self):
-        """Empty fiqh_category (non-fiqh query) routes to 'continue'."""
+    def test_unethical_routes_to_exit(self):
+        """UNETHICAL routes to 'exit'."""
+        router = self._get_router()
+        s = create_initial_state("q", "s")
+        s["fiqh_category"] = "UNETHICAL"
+        assert router(s) == "exit"
+
+    def test_empty_category_routes_to_exit(self):
+        """DEE-72 allowlist: an empty fiqh_category now EXITS (only
+        OUT_OF_SCOPE_FIQH continues). In production "" reaches the router only
+        for casual / non-Islamic turns, which exit earlier anyway."""
         router = self._get_router()
         s = create_initial_state("Who was Imam Ali?", "s")
         s["fiqh_category"] = ""
         result = router(s)
-        assert result == "continue"
+        assert result == "exit"

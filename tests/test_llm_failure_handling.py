@@ -466,3 +466,580 @@ class TestPrimerService:
         svc, lesson = self._service(monkeypatch, _FakeModel(chunks=chunks))
         events = [e async for e in svc._stream_bullets_with_llm(lesson, {})]
         assert [e["content"] for e in events if e["type"] == "bullet"] == ["one", "two"]
+
+
+# ===========================================================================
+# Task 3: chat agent and pipelines
+# ===========================================================================
+
+import re
+from contextlib import ExitStack
+from unittest.mock import patch
+
+from langchain_anthropic import ChatAnthropic
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+
+from agents.prompts.agent_prompts import (
+    EARLY_EXIT_CASUAL,
+    EARLY_EXIT_FIQH_UNAVAILABLE,
+    EARLY_EXIT_NON_ISLAMIC,
+)
+from modules.fiqh.classifier import CLASSIFICATION_FAILED
+
+SONNET_55 = "claude-sonnet-5-5"
+
+
+def _make_agent(model_id: str = SONNET_55, temperature: float = 0.7):
+    from agents.config.agent_config import AgentConfig, ModelConfig
+    from agents.core.chat_agent import ChatAgent
+
+    return ChatAgent(AgentConfig(model=ModelConfig(agent_model=model_id, temperature=temperature)))
+
+
+def _agent_payload(agent, messages) -> dict:
+    bound = agent.llm  # RunnableBinding from bind_tools
+    return bound.bound._get_request_payload(messages, **bound.kwargs)
+
+
+class _ScriptedPlanner:
+    """Stand-in for the bound planner: returns scripted responses in order and
+    records the messages it was sent."""
+
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.seen = []
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    async def ainvoke(self, messages, *a, **k):
+        self.seen.append(list(messages))
+        if not self.responses:
+            raise AssertionError("planner called more times than scripted")
+        return self.responses.pop(0)
+
+
+class _NeverCalledPlanner:
+    calls = 0
+
+    def __init__(self, *a, **k):
+        pass
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    async def ainvoke(self, messages, *a, **k):
+        type(self).calls += 1
+        raise AssertionError("agent LLM must not be called")
+
+
+def _tool_call_msg(content=None):
+    return AIMessage(
+        content=content if content is not None else "",
+        tool_calls=[{"name": "retrieve_shia_documents_tool", "args": {"query": "patience", "num_documents": 3},
+                     "id": "toolu_1", "type": "tool_call"}],
+        response_metadata={"stop_reason": "tool_use"},
+    )
+
+
+def _sse_events(chunks):
+    text = "".join(c.decode() if isinstance(c, bytes) else c for c in chunks)
+    events = []
+    for raw in re.split(r"\n\n+", text):
+        etype, data = None, ""
+        for line in raw.split("\n"):
+            if line.startswith("event:"):
+                etype = line[6:].strip()
+            elif line.startswith("data:"):
+                data = line[5:].strip()
+        if etype:
+            events.append((etype, json.loads(data) if data else {}))
+    return events
+
+
+async def _drain(response):
+    return _sse_events([c async for c in response.body_iterator])
+
+
+# ---------------------------------------------------------------------------
+# Agent constructor payloads
+# ---------------------------------------------------------------------------
+
+class TestAgentPayload:
+    @pytest.mark.parametrize("model_id,thinking,effort", [
+        ("claude-sonnet-5-5", {"type": "between_tools"}, "high"),
+        ("claude-haiku-5-5", {"type": "disabled"}, "medium"),
+    ])
+    def test_5_5_agent(self, model_id, thinking, effort):
+        payload = _agent_payload(_make_agent(model_id), [HumanMessage(content="hi")])
+        assert payload["thinking"] == thinking
+        assert payload["output_config"] == {"effort": effort}
+        assert "temperature" not in payload
+        assert "tool_choice" not in payload
+        assert len(payload["tools"]) == 5
+        assert payload["max_tokens"] == 4096
+
+    @pytest.mark.parametrize("model_id", ["claude-sonnet-4-6", "claude-haiku-4-5-20251001"])
+    def test_legacy_agent_keeps_temperature(self, model_id):
+        payload = _agent_payload(_make_agent(model_id, temperature=0.7), [HumanMessage(content="hi")])
+        assert payload["temperature"] == 0.7
+        assert "thinking" not in payload and "output_config" not in payload
+        assert "tool_choice" not in payload
+        assert len(payload["tools"]) == 5
+
+    def test_unknown_agent_model_gets_nothing_extra(self):
+        payload = _agent_payload(_make_agent("claude-opus-4-6"), [HumanMessage(content="hi")])
+        for key in ("temperature", "thinking", "output_config", "tool_choice"):
+            assert key not in payload
+
+    @pytest.mark.asyncio
+    async def test_second_iteration_is_prefix_extension_with_thinking_blocks(self, monkeypatch):
+        """The agent loop stays append-only (DEE-60) when the AI message holds
+        thinking + tool_use blocks: iteration 2's rendered request extends
+        iteration 1's (cache_control markers aside), thinking block first,
+        signature kept."""
+        from agents.state.chat_state import create_initial_state
+
+        monkeypatch.delenv("AGENT_CACHE_V2", raising=False)
+        agent = _make_agent(SONNET_55)
+        real_bound = agent.llm
+        ai = AIMessage(
+            content=[
+                {"type": "thinking", "thinking": "Need Shia hadith.", "signature": "sig-abc"},
+                {"type": "tool_use", "id": "toolu_1", "name": "retrieve_shia_documents_tool",
+                 "input": {"query": "patience", "num_documents": 3}},
+            ],
+            tool_calls=[{"name": "retrieve_shia_documents_tool", "args": {"query": "patience", "num_documents": 3},
+                         "id": "toolu_1", "type": "tool_call"}],
+            response_metadata={"stop_reason": "tool_use"},
+        )
+        planner = _ScriptedPlanner([ai, AIMessage(content="done", response_metadata={"stop_reason": "end_turn"})])
+        agent.llm = planner
+
+        state = create_initial_state(user_query="patience?", session_id="s1")
+        state = await agent._agent_node(state)
+        state["messages"].append(ToolMessage(content='{"source": "shia", "documents": []}',
+                                             tool_call_id="toolu_1", name="retrieve_shia_documents_tool"))
+        state = await agent._agent_node(state)
+
+        def strip_cc(obj):
+            if isinstance(obj, dict):
+                return {k: strip_cc(v) for k, v in obj.items() if k != "cache_control"}
+            if isinstance(obj, list):
+                return [strip_cc(v) for v in obj]
+            return obj
+
+        p1 = strip_cc(real_bound.bound._get_request_payload(planner.seen[0], **real_bound.kwargs))
+        p2 = strip_cc(real_bound.bound._get_request_payload(planner.seen[1], **real_bound.kwargs))
+        assert p1["system"] == p2["system"]
+        assert p1["tools"] == p2["tools"]
+        n = len(p1["messages"])
+        assert p2["messages"][:n] == p1["messages"]
+        assistant = p2["messages"][n]
+        assert assistant["role"] == "assistant"
+        assert assistant["content"][0] == {"type": "thinking", "thinking": "Need Shia hadith.", "signature": "sig-abc"}
+        assert assistant["content"][1]["type"] == "tool_use"
+        assert "tool_choice" not in p2
+
+    @pytest.mark.asyncio
+    async def test_filter_spurious_drops_empty_list_but_keeps_thinking(self, monkeypatch):
+        from agents.state.chat_state import create_initial_state
+
+        monkeypatch.delenv("AGENT_CACHE_V2", raising=False)
+        agent = _make_agent(SONNET_55)
+        planner = _ScriptedPlanner([AIMessage(content="ok", response_metadata={"stop_reason": "end_turn"})])
+        agent.llm = planner
+        thinking_only = AIMessage(content=[{"type": "thinking", "thinking": "x", "signature": "s"}])
+        state = create_initial_state(
+            user_query="q", session_id="s1",
+            initial_messages=[HumanMessage(content="earlier"), AIMessage(content=[]), thinking_only],
+        )
+        await agent._agent_node(state)
+        sent = planner.seen[0]
+        assert not any(isinstance(m, AIMessage) and m.content == [] for m in sent)
+        assert any(m is thinking_only for m in sent)
+
+
+# ---------------------------------------------------------------------------
+# Classification node and router
+# ---------------------------------------------------------------------------
+
+def _router():
+    from agents.core.chat_agent import ChatAgent
+
+    return object.__new__(ChatAgent)._route_after_fiqh_check
+
+
+class TestClassificationRouting:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("mode", ["returns_failed", "raises"])
+    async def test_node_sets_failed(self, monkeypatch, mode):
+        from agents.core.chat_agent import ChatAgent
+        from agents.state.chat_state import create_initial_state
+        import modules.classification.classifier as intent_mod
+        import modules.fiqh.classifier as fiqh_mod
+
+        async def intent(q, s=None):
+            return "islamic"
+
+        async def fiqh(q):
+            if mode == "raises":
+                raise RuntimeError("boom")
+            return CLASSIFICATION_FAILED
+
+        monkeypatch.setattr(intent_mod, "aclassify_intent", intent)
+        monkeypatch.setattr(fiqh_mod, "aclassify_fiqh_query", fiqh)
+        agent = object.__new__(ChatAgent)
+        result = await agent._fiqh_classification_node(create_initial_state("q", "s"))
+        assert result["fiqh_category"] == CLASSIFICATION_FAILED
+        assert result["is_fiqh"] is False
+        assert result["errors"]
+
+    @pytest.mark.parametrize("category,route", [
+        ("VALID_OBVIOUS", "fiqh"), ("VALID_SMALL", "fiqh"), ("VALID_LARGE", "fiqh"), ("VALID_REASONER", "fiqh"),
+        ("OUT_OF_SCOPE_FIQH", "continue"),
+        ("UNETHICAL", "exit"), (CLASSIFICATION_FAILED, "exit"), ("", "exit"), ("SOMETHING_NEW", "exit"),
+    ])
+    def test_router_allowlist(self, category, route):
+        from agents.state.chat_state import create_initial_state
+
+        s = create_initial_state("q", "s")
+        s["fiqh_category"] = category
+        assert _router()(s) == route
+
+    @pytest.mark.asyncio
+    async def test_early_exit_node_failed_message(self):
+        from agents.core.chat_agent import ChatAgent
+        from agents.state.chat_state import create_initial_state
+
+        s = create_initial_state("q", "s")
+        s["fiqh_category"] = CLASSIFICATION_FAILED
+        out = await object.__new__(ChatAgent)._check_early_exit_node(s)
+        assert out == {"final_response": EARLY_EXIT_FIQH_UNAVAILABLE, "early_exit_message": EARLY_EXIT_FIQH_UNAVAILABLE}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("flags,expected", [
+        ({"is_casual": True}, EARLY_EXIT_CASUAL),
+        ({"is_non_islamic": True}, EARLY_EXIT_NON_ISLAMIC),
+        ({"fiqh_category": "UNETHICAL"},
+         "I'm unable to answer this question as it involves something harmful or unethical."),
+    ])
+    async def test_early_exit_llm_refusal_falls_back(self, monkeypatch, flags, expected):
+        from agents.core.chat_agent import ChatAgent
+        from agents.state.chat_state import create_initial_state
+        from core import chat_models
+
+        monkeypatch.setattr(chat_models, "get_classifier_model", lambda: _FakeModel(_refusal("partial")))
+        s = create_initial_state("q", "s")
+        s.update(flags)
+        out = await object.__new__(ChatAgent)._check_early_exit_node(s)
+        assert out["final_response"] == expected
+        assert out["early_exit_message"] == expected
+
+
+def _failed_classification_patches(stack: ExitStack):
+    async def intent(q, s=None):
+        return "islamic"
+
+    async def fiqh(q):
+        return CLASSIFICATION_FAILED
+
+    _NeverCalledPlanner.calls = 0
+    stack.enter_context(patch("modules.classification.classifier.aclassify_intent", intent))
+    stack.enter_context(patch("modules.fiqh.classifier.aclassify_fiqh_query", fiqh))
+    stack.enter_context(patch("agents.core.chat_agent.ChatAnthropic", _NeverCalledPlanner))
+    persisted = AsyncMock()
+    stack.enter_context(patch("services.chat_persistence_service.aappend_turn_to_runtime_history", persisted))
+    return persisted
+
+
+class TestFailClosedPipelines:
+    @pytest.mark.asyncio
+    async def test_streaming(self):
+        from core.pipeline_langgraph import chat_pipeline_streaming_agentic
+
+        with ExitStack() as stack:
+            persisted = _failed_classification_patches(stack)
+            events = await _drain(await chat_pipeline_streaming_agentic(
+                user_query="Is it permissible to ...?", session_id="fc-stream"))
+        chunks = [d["token"] for e, d in events if e == "response_chunk"]
+        assert chunks == [EARLY_EXIT_FIQH_UNAVAILABLE]
+        types = [e for e, _ in events]
+        assert types[-2:] == ["response_end", "done"]
+        assert types.index("response_end") == types.index("response_chunk") + 1
+        statuses = [d.get("message") for e, d in events if e == "status"]
+        assert "Fiqh query detected..." not in statuses
+        steps = [d.get("step") for e, d in events if e == "status"]
+        assert not any(s and s.endswith("_tool") for s in steps)
+        assert "error" not in types
+        assert _NeverCalledPlanner.calls == 0
+        assert persisted.await_args.kwargs["assistant_text"] == EARLY_EXIT_FIQH_UNAVAILABLE
+
+    @pytest.mark.asyncio
+    async def test_non_streaming(self):
+        from core.pipeline_langgraph import chat_pipeline_agentic
+
+        with ExitStack() as stack:
+            _failed_classification_patches(stack)
+            out = await chat_pipeline_agentic(user_query="Is it permissible to ...?", session_id="fc-nonstream")
+        assert out["response"] == EARLY_EXIT_FIQH_UNAVAILABLE
+        assert _NeverCalledPlanner.calls == 0
+
+    @pytest.mark.asyncio
+    async def test_genuine_out_of_scope_still_reaches_agent(self):
+        from core.pipeline_langgraph import chat_pipeline_agentic
+
+        planner = _ScriptedPlanner([AIMessage(content="no tools needed", response_metadata={"stop_reason": "end_turn"})])
+
+        async def intent(q, s=None):
+            return "islamic"
+
+        async def fiqh(q):
+            return "OUT_OF_SCOPE_FIQH"
+
+        with patch("modules.classification.classifier.aclassify_intent", intent), \
+                patch("modules.fiqh.classifier.aclassify_fiqh_query", fiqh), \
+                patch("agents.core.chat_agent.ChatAnthropic", lambda *a, **k: planner):
+            await chat_pipeline_agentic(user_query="Who was Imam Ali?", session_id="oos")
+        assert len(planner.seen) == 1
+
+
+# ---------------------------------------------------------------------------
+# Generator refusal — streaming pipeline (mocked agent final state)
+# ---------------------------------------------------------------------------
+
+def _stream_chunks(*texts, stop_reason="end_turn"):
+    out = [AIMessageChunk(content=[{"type": "thinking", "thinking": "t", "index": 0}])]
+    out += [AIMessageChunk(content=t) for t in texts]
+    out.append(AIMessageChunk(content="", response_metadata={"stop_reason": stop_reason}))
+    return out
+
+
+def _hadith_state():
+    from agents.state.chat_state import create_initial_state
+
+    s = create_initial_state("What about patience?", "gen-sess")
+    s["retrieved_docs"] = [{"hadith_id": "h1", "page_content_en": "Patience is ...",
+                            "metadata": {"sect": "shia", "book_title": "Al-Kafi"}}]
+    s["runtime_session_id"] = "gen-sess"
+    return s
+
+
+def _fiqh_state():
+    from agents.state.chat_state import create_initial_state
+
+    s = create_initial_state("Does bleeding break wudu?", "fiqh-sess")
+    s["fiqh_category"] = "VALID_SMALL"
+    s["is_fiqh"] = True
+    s["fiqh_filtered_docs"] = [{"chunk_id": "c1", "page_content": "Ruling 1.",
+                                "metadata": {"source_book": "Islamic Laws", "chapter": "Wudu", "ruling_number": "12"}}]
+    s["fiqh_sea_result"] = SEAResult(findings=[], verdict="SUFFICIENT", confirmed_facts=[], gaps=[])
+    s["runtime_session_id"] = "fiqh-sess"
+    return s
+
+
+async def _run_stream_with_state(final_state, node_name, chunks):
+    from core import chat_models
+    from core.pipeline_langgraph import chat_pipeline_streaming_agentic
+
+    mock_agent = MagicMock()
+
+    async def fake_astream(*a, **k):
+        yield {node_name: dict(final_state)}
+
+    mock_agent.astream = fake_astream
+    persisted = AsyncMock()
+    with patch("core.pipeline_langgraph.ChatAgent", MagicMock(return_value=mock_agent)), \
+            patch.object(chat_models, "get_generator_model", lambda: _FakeModel(chunks=chunks)), \
+            patch("services.chat_persistence_service.aappend_turn_to_runtime_history", persisted), \
+            patch("core.utils.aformat_references_as_json", AsyncMock(return_value=[])), \
+            patch("core.utils.aformat_quran_references_as_json", AsyncMock(return_value=[])):
+        events = await _drain(await chat_pipeline_streaming_agentic(
+            user_query=final_state["user_query"], session_id=final_state["runtime_session_id"]))
+    streamed = "".join(d["token"] for e, d in events if e == "response_chunk")
+    stored = persisted.await_args.kwargs["assistant_text"] if persisted.await_args else None
+    return events, streamed, stored
+
+
+def _types(events):
+    out = []
+    for e, _ in events:
+        if not out or out[-1] != e:
+            out.append(e)
+    return out
+
+
+class TestStreamingGeneratorRefusal:
+    @pytest.mark.asyncio
+    async def test_hadith_refusal_no_text(self):
+        events, streamed, stored = await _run_stream_with_state(_hadith_state(), "agent", _stream_chunks(stop_reason="refusal"))
+        assert streamed == LLM_REFUSAL_MESSAGE
+        assert stored == LLM_REFUSAL_MESSAGE
+
+    @pytest.mark.asyncio
+    async def test_hadith_empty(self):
+        events, streamed, stored = await _run_stream_with_state(_hadith_state(), "agent", _stream_chunks())
+        assert streamed == LLM_EMPTY_MESSAGE
+
+    @pytest.mark.asyncio
+    async def test_hadith_refusal_after_text(self):
+        events, streamed, stored = await _run_stream_with_state(
+            _hadith_state(), "agent", _stream_chunks("Patience ", "is a virtue.", stop_reason="refusal"))
+        assert streamed == "Patience is a virtue." + INCOMPLETE_ANSWER_NOTICE
+        assert stored == streamed.strip()
+
+    @pytest.mark.asyncio
+    async def test_hadith_event_sequence_unchanged_by_refusal(self):
+        normal, _, _ = await _run_stream_with_state(_hadith_state(), "agent", _stream_chunks("A", "B"))
+        refused, _, _ = await _run_stream_with_state(_hadith_state(), "agent", _stream_chunks(stop_reason="refusal"))
+        partial, _, _ = await _run_stream_with_state(_hadith_state(), "agent", _stream_chunks("A", stop_reason="refusal"))
+        assert _types(normal) == _types(refused) == _types(partial)
+        assert "error" not in _types(normal)
+
+    @pytest.mark.asyncio
+    async def test_fiqh_refusal_no_text(self):
+        from modules.fiqh.generator import FATWA_DISCLAIMER, GENERATION_FAILED_MESSAGE
+
+        events, streamed, stored = await _run_stream_with_state(
+            _fiqh_state(), "generate_fiqh_response", _stream_chunks(stop_reason="refusal"))
+        assert streamed == GENERATION_FAILED_MESSAGE + FATWA_DISCLAIMER
+        assert "## Sources" not in streamed
+        assert stored == streamed
+
+    @pytest.mark.asyncio
+    async def test_fiqh_refusal_after_text(self):
+        from modules.fiqh.generator import FATWA_DISCLAIMER, INSUFFICIENT_WARNING
+
+        state = _fiqh_state()
+        state["fiqh_sea_result"] = SEAResult(findings=[], verdict="INSUFFICIENT", confirmed_facts=[], gaps=["g"])
+        events, streamed, stored = await _run_stream_with_state(
+            state, "generate_fiqh_response", _stream_chunks("Wudu is broken [1].", stop_reason="refusal"))
+        notice_at = streamed.index(INCOMPLETE_ANSWER_NOTICE)
+        sources_at = streamed.index("## Sources")
+        warning_at = streamed.index(INSUFFICIENT_WARNING)
+        assert streamed.startswith("Wudu is broken [1].")
+        assert notice_at < sources_at < warning_at
+        assert streamed.endswith(FATWA_DISCLAIMER)
+        assert stored == streamed
+
+    @pytest.mark.asyncio
+    async def test_fiqh_event_sequence_unchanged_by_refusal(self):
+        normal, _, _ = await _run_stream_with_state(_fiqh_state(), "generate_fiqh_response", _stream_chunks("Ans [1]."))
+        refused, _, _ = await _run_stream_with_state(_fiqh_state(), "generate_fiqh_response", _stream_chunks(stop_reason="refusal"))
+        assert _types(normal) == _types(refused)
+        assert _types(normal)[-1] == "done"
+
+
+# ---------------------------------------------------------------------------
+# Generator refusal — non-streaming nodes
+# ---------------------------------------------------------------------------
+
+class TestNonStreamingNodes:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("response,expected", [
+        (_refusal(), LLM_REFUSAL_MESSAGE),
+        (_refusal("partial"), LLM_REFUSAL_MESSAGE),
+        (_empty(), LLM_EMPTY_MESSAGE),
+        (_listmsg(" Answer "), "Answer"),
+    ])
+    async def test_generate_response_node(self, monkeypatch, response, expected):
+        from agents.core.chat_agent import ChatAgent
+        from core import chat_models
+
+        monkeypatch.setattr(chat_models, "get_generator_model", lambda: _FakeModel(response))
+        state = _hadith_state()
+        out = await object.__new__(ChatAgent)._generate_response_node(state)
+        assert out["final_response"] == expected
+        assert out["response_generated"] is True
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("response", [_refusal(), _refusal("Partial [1]"), _empty()])
+    async def test_generate_fiqh_response_node_no_answer(self, monkeypatch, response):
+        from agents.core.chat_agent import ChatAgent
+        from core import chat_models
+        from modules.fiqh.generator import FATWA_DISCLAIMER, GENERATION_FAILED_MESSAGE
+
+        monkeypatch.setattr(chat_models, "get_generator_model", lambda: _FakeModel(response))
+        out = await object.__new__(ChatAgent)._generate_fiqh_response_node(_fiqh_state())
+        assert out["final_response"] == GENERATION_FAILED_MESSAGE + FATWA_DISCLAIMER
+        assert "## Sources" not in out["final_response"]
+        assert out["response_generated"] is True
+
+    @pytest.mark.asyncio
+    async def test_generate_fiqh_response_node_list_content(self, monkeypatch):
+        from agents.core.chat_agent import ChatAgent
+        from core import chat_models
+        from modules.fiqh.generator import FATWA_DISCLAIMER
+
+        monkeypatch.setattr(chat_models, "get_generator_model", lambda: _FakeModel(_listmsg("Yes [1].")))
+        out = await object.__new__(ChatAgent)._generate_fiqh_response_node(_fiqh_state())
+        assert out["final_response"].startswith("Yes [1].")
+        assert "## Sources" in out["final_response"]
+        assert out["final_response"].endswith(FATWA_DISCLAIMER)
+
+
+# ---------------------------------------------------------------------------
+# Planner refusal — both paths, with and without documents already retrieved
+# ---------------------------------------------------------------------------
+
+def _planner_patches(stack: ExitStack, planner, docs=True):
+    async def intent(q, s=None):
+        return "islamic"
+
+    async def fiqh(q):
+        return "OUT_OF_SCOPE_FIQH"
+
+    async def shia(query, num_documents=5):
+        return [{"hadith_id": "h1", "page_content_en": "text", "metadata": {"sect": "shia"}}] if docs else []
+
+    stack.enter_context(patch("modules.classification.classifier.aclassify_intent", intent))
+    stack.enter_context(patch("modules.fiqh.classifier.aclassify_fiqh_query", fiqh))
+    stack.enter_context(patch("agents.core.chat_agent.ChatAnthropic", lambda *a, **k: planner))
+    stack.enter_context(patch("modules.retrieval.retriever.aretrieve_shia_documents", shia))
+    persisted = AsyncMock()
+    stack.enter_context(patch("services.chat_persistence_service.aappend_turn_to_runtime_history", persisted))
+    stack.enter_context(patch("core.utils.aformat_references_as_json", AsyncMock(return_value=[])))
+    return persisted
+
+
+class TestPlannerRefusal:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("after_retrieval", [False, True])
+    async def test_non_streaming(self, after_retrieval):
+        from core.pipeline_langgraph import chat_pipeline_agentic
+
+        scripted = ([_tool_call_msg()] if after_retrieval else []) + [_refusal("partial")]
+        planner = _ScriptedPlanner(scripted)
+        with ExitStack() as stack:
+            _planner_patches(stack, planner)
+            out = await chat_pipeline_agentic(user_query="patience?", session_id=f"pr-{after_retrieval}")
+        assert out["response"] == LLM_REFUSAL_MESSAGE
+        assert any("refusal" in e.lower() for e in out["metadata"]["errors"])
+
+    @pytest.mark.asyncio
+    async def test_refused_message_not_in_state(self):
+        from agents.state.chat_state import create_initial_state
+
+        agent = _make_agent()
+        refused = _refusal("partial")
+        agent.llm = _ScriptedPlanner([refused])
+        state = await agent._agent_node(create_initial_state("q", "s"))
+        assert state["should_end"] is True
+        assert state["final_response"] == state["early_exit_message"] == LLM_REFUSAL_MESSAGE
+        assert not any(m is refused for m in state["messages"])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("after_retrieval", [False, True])
+    async def test_streaming(self, after_retrieval):
+        from core.pipeline_langgraph import chat_pipeline_streaming_agentic
+
+        scripted = ([_tool_call_msg()] if after_retrieval else []) + [_refusal()]
+        planner = _ScriptedPlanner(scripted)
+        with ExitStack() as stack:
+            persisted = _planner_patches(stack, planner)
+            events = await _drain(await chat_pipeline_streaming_agentic(
+                user_query="patience?", session_id=f"prs-{after_retrieval}"))
+        chunks = [d["token"] for e, d in events if e == "response_chunk"]
+        assert chunks == [LLM_REFUSAL_MESSAGE]
+        assert [e for e, _ in events][-2:] == ["response_end", "done"]
+        assert persisted.await_args.kwargs["assistant_text"] == LLM_REFUSAL_MESSAGE

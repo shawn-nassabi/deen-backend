@@ -19,6 +19,12 @@ from core import utils
 import logging
 from core.context import correlation_id as correlation_id_ctx, fiqh_status_queue
 from core.sentry import record_cache_metrics_breadcrumb
+from core.llm_response import (
+    INCOMPLETE_ANSWER_NOTICE,
+    LLM_EMPTY_MESSAGE,
+    LLM_REFUSAL_MESSAGE,
+    StreamTextCollector,
+)
 from core.token_telemetry import (
     StreamUsageTracker,
     reset_usage_accumulator,
@@ -442,6 +448,7 @@ async def chat_pipeline_streaming_agentic(
                     _build_references_section,
                     INSUFFICIENT_WARNING,
                     FATWA_DISCLAIMER,
+                    GENERATION_FAILED_MESSAGE,
                 )
                 from core import chat_models
                 from core.utils import format_fiqh_references_as_json
@@ -486,9 +493,13 @@ async def chat_pipeline_streaming_agentic(
                     )
                     response_tokens = []
                     usage_tracker = StreamUsageTracker("fiqh_generation_stream")
+                    # DEE-72: only text is streamed (thinking / metadata
+                    # chunks give ""); the collector also notices a refusal
+                    # on the final chunk.
+                    text_collector = StreamTextCollector()
                     async for chunk in model.astream(fiqh_messages):
                         usage_tracker.feed(chunk)
-                        token = getattr(chunk, "content", str(chunk) if chunk is not None else "")
+                        token = text_collector.feed(chunk)
                         if token:
                             response_tokens.append(token)
                             yield sse_event("response_chunk", {"token": token})
@@ -496,21 +507,34 @@ async def chat_pipeline_streaming_agentic(
 
                     answer_text = "".join(response_tokens).strip()
 
-                    # Post-process: append ## Sources, optional insufficient warning,
-                    # fatwa disclaimer. assistant_text is assembled in the SAME
-                    # order the chunks are streamed, so a session reloaded from
-                    # history reads identically to the live stream (review fix).
-                    references_section = _build_references_section(answer_text, fiqh_docs)
-                    if references_section:
-                        yield sse_event("response_chunk", {"token": references_section})
-                        answer_text += references_section
+                    if not answer_text:
+                        # Refusal or empty output with no text: never an empty
+                        # answer or an invented ruling. No Sources, no
+                        # insufficient warning; the disclaimer stays.
+                        answer_text = GENERATION_FAILED_MESSAGE + FATWA_DISCLAIMER
+                        yield sse_event("response_chunk", {"token": answer_text})
+                    else:
+                        if text_collector.refused:
+                            # Already-streamed text cannot be withdrawn without
+                            # changing the SSE contract: mark it incomplete.
+                            yield sse_event("response_chunk", {"token": INCOMPLETE_ANSWER_NOTICE})
+                            answer_text += INCOMPLETE_ANSWER_NOTICE
 
-                    if not is_sufficient:
-                        yield sse_event("response_chunk", {"token": INSUFFICIENT_WARNING})
-                        answer_text += INSUFFICIENT_WARNING
+                        # Post-process: append ## Sources, optional insufficient warning,
+                        # fatwa disclaimer. assistant_text is assembled in the SAME
+                        # order the chunks are streamed, so a session reloaded from
+                        # history reads identically to the live stream (review fix).
+                        references_section = _build_references_section(answer_text, fiqh_docs)
+                        if references_section:
+                            yield sse_event("response_chunk", {"token": references_section})
+                            answer_text += references_section
 
-                    yield sse_event("response_chunk", {"token": FATWA_DISCLAIMER})
-                    answer_text += FATWA_DISCLAIMER
+                        if not is_sufficient:
+                            yield sse_event("response_chunk", {"token": INSUFFICIENT_WARNING})
+                            answer_text += INSUFFICIENT_WARNING
+
+                        yield sse_event("response_chunk", {"token": FATWA_DISCLAIMER})
+                        answer_text += FATWA_DISCLAIMER
 
                     assistant_text = answer_text
                     yield sse_event("response_end", {})
@@ -566,15 +590,25 @@ async def chat_pipeline_streaming_agentic(
 
                         response_tokens = []
                         usage_tracker = StreamUsageTracker("generation_stream")
+                        text_collector = StreamTextCollector()
                         async for chunk in chat_model.astream(messages):
                             usage_tracker.feed(chunk)
-                            token = getattr(chunk, "content", str(chunk) if chunk is not None else "")
+                            token = text_collector.feed(chunk)
                             if token:
                                 response_tokens.append(token)
                                 yield sse_event("response_chunk", {"token": token})
                         usage_tracker.commit()
 
                         assistant_text = "".join(response_tokens).strip()
+                        if not assistant_text:
+                            # DEE-72: never an empty answer.
+                            assistant_text = (
+                                LLM_REFUSAL_MESSAGE if text_collector.refused else LLM_EMPTY_MESSAGE
+                            )
+                            yield sse_event("response_chunk", {"token": assistant_text})
+                        elif text_collector.refused:
+                            yield sse_event("response_chunk", {"token": INCOMPLETE_ANSWER_NOTICE})
+                            assistant_text += INCOMPLETE_ANSWER_NOTICE
                         yield sse_event("response_end", {})
                 else:
                     errors = final_state.get("errors", []) if isinstance(final_state, dict) else []

@@ -21,6 +21,7 @@ from agents.config.agent_config import AgentConfig, DEFAULT_AGENT_CONFIG
 from agents.prompts.agent_prompts import (
     AGENT_SYSTEM_PROMPT,
     EARLY_EXIT_FIQH,
+    EARLY_EXIT_FIQH_UNAVAILABLE,
 )
 from agents.state.chat_state import ChatState
 from agents.tools import (
@@ -38,6 +39,18 @@ import logging
 from core.context import correlation_id as correlation_id_ctx
 from core.chat_models import anthropic_request_kwargs, make_cached_system_message
 from core.token_telemetry import record_llm_usage
+from core.llm_response import (
+    LLM_EMPTY_MESSAGE,
+    LLM_REFUSAL_MESSAGE,
+    LLMEmptyResponseError,
+    LLMNoAnswerError,
+    LLMRefusalError,
+    answer_text,
+    is_refusal,
+)
+from modules.fiqh.classifier import CLASSIFICATION_FAILED
+
+_VALID_FIQH_CATEGORIES = {"VALID_OBVIOUS", "VALID_SMALL", "VALID_LARGE", "VALID_REASONER"}
 
 logger = logging.getLogger(__name__)
 
@@ -186,12 +199,19 @@ class ChatAgent:
             from modules.fiqh.classifier import aclassify_fiqh_query
 
             category = await aclassify_fiqh_query(state["user_query"])
-            result["fiqh_category"] = category
-            result["is_fiqh"] = category.startswith("VALID_")
-            logger.debug("Fiqh classification complete", extra={"correlation_id": correlation_id_ctx.get(), "fiqh_category": category, "is_fiqh": result["is_fiqh"]})
+            if category == CLASSIFICATION_FAILED:
+                # DEE-72: fail closed — the router sends this to the early-exit
+                # node ("try again"), never to the general agent.
+                result["fiqh_category"] = CLASSIFICATION_FAILED
+                result["is_fiqh"] = False
+                result["errors"] = state.get("errors", []) + ["Fiqh classification failed"]
+            else:
+                result["fiqh_category"] = category
+                result["is_fiqh"] = category in _VALID_FIQH_CATEGORIES
+            logger.debug("Fiqh classification complete", extra={"correlation_id": correlation_id_ctx.get(), "fiqh_category": result["fiqh_category"], "is_fiqh": result["is_fiqh"]})
         except Exception as exc:
             logger.error("Fiqh classification error", exc_info=True, extra={"correlation_id": correlation_id_ctx.get(), "error": str(exc)})
-            result["fiqh_category"] = ""
+            result["fiqh_category"] = CLASSIFICATION_FAILED
             result["is_fiqh"] = False
             result["errors"] = state.get("errors", []) + [f"Fiqh classification error: {str(exc)}"]
 
@@ -203,16 +223,19 @@ class ChatAgent:
             logger.debug("Routing to early exit: casual/non-Islamic intent", extra={"correlation_id": correlation_id_ctx.get()})
             return "exit"
         category = state.get("fiqh_category", "")
-        if category in {"VALID_OBVIOUS", "VALID_SMALL", "VALID_LARGE", "VALID_REASONER"}:
+        if category in _VALID_FIQH_CATEGORIES:
             logger.debug("Routing to fiqh sub-graph", extra={"correlation_id": correlation_id_ctx.get(), "fiqh_category": category})
             return "fiqh"
-        if category == "UNETHICAL":
-            logger.debug("Routing to early exit: unethical query", extra={"correlation_id": correlation_id_ctx.get()})
-            return "exit"
-        # OUT_OF_SCOPE_FIQH = general Islamic question (history, theology, etc.)
-        # — let the regular hadith/Quran agent handle it
-        logger.debug("Routing to agent: not a fiqh query", extra={"correlation_id": correlation_id_ctx.get()})
-        return "continue"
+        if category == "OUT_OF_SCOPE_FIQH":
+            # General Islamic question (history, theology, etc.) — let the
+            # regular hadith/Quran agent handle it.
+            logger.debug("Routing to agent: not a fiqh query", extra={"correlation_id": correlation_id_ctx.get()})
+            return "continue"
+        # DEE-72 allowlist: UNETHICAL, CLASSIFICATION_FAILED, "" and any
+        # unknown value exit. "" only reaches here for casual / non-Islamic
+        # turns in production, and those already exited above.
+        logger.debug("Routing to early exit", extra={"correlation_id": correlation_id_ctx.get(), "fiqh_category": category})
+        return "exit"
 
     async def _agent_node(self, state: ChatState) -> ChatState:
         logger.debug("Agent node iteration", extra={"correlation_id": correlation_id_ctx.get(), "iteration": state["iterations"]})
@@ -228,12 +251,14 @@ class ChatAgent:
             # D-08: filter spurious empty AIMessages emitted by Claude in tool-calling
             # sequences. AIMessage(content="", tool_calls=[...]) is valid (Claude
             # tool-call request) — preserved. Empty content with no tool_calls is
-            # spurious — filtered out.
+            # spurious — filtered out. DEE-72: the 5.5 models can return an
+            # empty list instead of "" — treated the same. Messages holding
+            # thinking blocks or tool calls are never dropped.
             return [
                 msg for msg in msgs
                 if not (
                     isinstance(msg, AIMessage)
-                    and msg.content == ""
+                    and msg.content in ("", [])
                     and not getattr(msg, "tool_calls", None)
                 )
             ]
@@ -288,11 +313,22 @@ class ChatAgent:
                     "cache_read_tokens": _cache_read,
                 },
             )
-            state["messages"].append(response)
             # Phase 19 (D-05, D-07 option b): accumulate per-turn cache tokens.
             # Sum across all iterations; ratio computed once at SSE done in pipeline_langgraph.
             state["cache_creation_tokens_total"] = state.get("cache_creation_tokens_total", 0) + _cache_creation
             state["cache_read_tokens_total"] = state.get("cache_read_tokens_total", 0) + _cache_read
+            if is_refusal(response):
+                # DEE-72: the planner refused. End the turn with a fixed
+                # message (both paths read early_exit_message / final_response)
+                # even if documents were already retrieved; the refused
+                # message is never appended to state["messages"].
+                logger.warning("Agent LLM refused", extra={"correlation_id": correlation_id_ctx.get()})
+                state["should_end"] = True
+                state["final_response"] = LLM_REFUSAL_MESSAGE
+                state["early_exit_message"] = LLM_REFUSAL_MESSAGE
+                state["errors"].append("Agent refusal")
+                return state
+            state["messages"].append(response)
             if not getattr(response, "tool_calls", None) and self._has_any_documents(state):
                 state["ready_to_answer"] = True
         except Exception as exc:
@@ -429,9 +465,15 @@ class ChatAgent:
             llm = get_generator_model()
             response = await _retry_ainvoke(llm, generation_messages)
             record_llm_usage("generation_nonstream", response)
-            state["final_response"] = response.content
+            try:
+                text = answer_text(response)
+            except LLMRefusalError:
+                text = LLM_REFUSAL_MESSAGE
+            except LLMEmptyResponseError:
+                text = LLM_EMPTY_MESSAGE
+            state["final_response"] = text
             state["response_generated"] = True
-            logger.debug("Response generated", extra={"correlation_id": correlation_id_ctx.get(), "response_chars": len(response.content)})
+            logger.debug("Response generated", extra={"correlation_id": correlation_id_ctx.get(), "response_chars": len(text)})
         except Exception as exc:
             logger.error("Response generation error", exc_info=True, extra={"correlation_id": correlation_id_ctx.get(), "error": str(exc)})
             state["errors"].append(f"Response generation error: {str(exc)}")
@@ -457,7 +499,7 @@ class ChatAgent:
                 from langchain_core.messages import HumanMessage
                 response = await _retry_ainvoke(model, [HumanMessage(content=prompt_text)])
                 record_llm_usage("early_exit_casual", response)
-                msg = response.content.strip()
+                msg = answer_text(response)  # refusal / empty -> fallback below
             except Exception as exc:
                 logger.error("LLM casual reply error", exc_info=True, extra={"correlation_id": correlation_id_ctx.get(), "error": str(exc)})
                 msg = EARLY_EXIT_CASUAL
@@ -478,7 +520,7 @@ class ChatAgent:
                 from langchain_core.messages import HumanMessage
                 response = await _retry_ainvoke(model, [HumanMessage(content=prompt_text)])
                 record_llm_usage("early_exit_non_islamic", response)
-                msg = response.content.strip()
+                msg = answer_text(response)  # refusal / empty -> fallback below
             except Exception as exc:
                 logger.error("LLM non-Islamic rejection error", exc_info=True, extra={"correlation_id": correlation_id_ctx.get(), "error": str(exc)})
                 msg = EARLY_EXIT_NON_ISLAMIC
@@ -501,7 +543,7 @@ class ChatAgent:
                 from langchain_core.messages import HumanMessage
                 response = await _retry_ainvoke(model, [HumanMessage(content=prompt_text)])
                 record_llm_usage("early_exit_unethical", response)
-                msg = response.content.strip()
+                msg = answer_text(response)  # refusal / empty -> fallback below
             except Exception as exc:
                 logger.error("LLM rejection error", exc_info=True, extra={"correlation_id": correlation_id_ctx.get(), "error": str(exc)})
                 msg = (
@@ -509,7 +551,12 @@ class ChatAgent:
                 )
             return {"final_response": msg, "early_exit_message": msg}
 
-        return {"final_response": "Unable to process the query."}
+        # DEE-72: CLASSIFICATION_FAILED (and any other unexpected category)
+        # ends here — a static "try again" message, no LLM call.
+        return {
+            "final_response": EARLY_EXIT_FIQH_UNAVAILABLE,
+            "early_exit_message": EARLY_EXIT_FIQH_UNAVAILABLE,
+        }
 
     async def _call_fiqh_subgraph_node(self, state: ChatState) -> dict:
         """
@@ -591,6 +638,7 @@ class ChatAgent:
             _build_references_section,
             INSUFFICIENT_WARNING,
             FATWA_DISCLAIMER,
+            GENERATION_FAILED_MESSAGE,
         )
         from core.chat_models import get_generator_model
 
@@ -613,12 +661,21 @@ class ChatAgent:
                 evidence=_format_evidence(docs),
             ))
             record_llm_usage("fiqh_generation_nonstream", response)
-            answer = response.content.strip()
+            answer = answer_text(response)
             answer += _build_references_section(answer, docs)
             if not is_sufficient:
                 answer += INSUFFICIENT_WARNING
             answer += FATWA_DISCLAIMER
             return {"final_response": answer, "response_generated": True}
+        except LLMNoAnswerError as exc:
+            # Refusal or empty output: never an empty answer or an invented
+            # ruling. No Sources section; the disclaimer stays.
+            logger.warning("Fiqh generation returned no answer", extra={"correlation_id": correlation_id_ctx.get(), "reason": type(exc).__name__})
+            return {
+                "errors": state.get("errors", []) + [f"Fiqh generation: {type(exc).__name__}"],
+                "final_response": GENERATION_FAILED_MESSAGE + FATWA_DISCLAIMER,
+                "response_generated": True,
+            }
         except Exception as exc:
             logger.error("Fiqh response generation error", exc_info=True, extra={"correlation_id": correlation_id_ctx.get(), "error": str(exc)})
             return {
