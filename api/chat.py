@@ -147,7 +147,7 @@ async def chat_pipeline_agentic_ep(
             "sunni_doc_count": 2
           },
           "model": {
-            "agent_model": "claude-sonnet-4-6",
+            "agent_model": "claude-sonnet-5-5",
             "temperature": 0.7
           },
           "max_iterations": 3

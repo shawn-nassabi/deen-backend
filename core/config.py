@@ -31,8 +31,12 @@ TTL_SECONDS = int(os.getenv("REDIS_TTL_SECONDS", "12000"))
 MAX_MESSAGES = int(os.getenv("REDIS_MAX_MESSAGES", "30"))
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
-LARGE_LLM = os.getenv("LARGE_LLM", "claude-sonnet-4-6")
-SMALL_LLM = os.getenv("SMALL_LLM", "claude-haiku-4-5-20251001")
+# DEE-72: Sonnet 5.5 / Haiku 5.5. Either slot rolls back alone by setting it
+# to claude-sonnet-4-6 / claude-haiku-4-5-20251001 (core.chat_models picks the
+# request settings per model). NOTE: a variable set but EMPTY yields "", not
+# the default.
+LARGE_LLM = os.getenv("LARGE_LLM", "claude-sonnet-5-5")
+SMALL_LLM = os.getenv("SMALL_LLM", "claude-haiku-5-5")
 
 # Effort for the 5.5 models (DEE-72), keyed by MODEL rather than by slot
 # because LARGE_LLM and SMALL_LLM may each name either model. Thinking is off

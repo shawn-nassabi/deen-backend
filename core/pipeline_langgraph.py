@@ -179,8 +179,13 @@ def _maybe_usage_sse() -> Optional[str]:
     """
     if os.getenv("TOKEN_BENCH_DEBUG") != "1":
         return None
+    import core.config as config
+
     per_site = snapshot_usage()
-    return sse_event("usage", {"by_site": per_site, "totals": usage_totals(per_site)})
+    # DEE-72: the models this server ran on, so token_bench prices each run
+    # by its own models (it cannot know the server's env otherwise).
+    models = {"large": config.LARGE_LLM, "small": config.SMALL_LLM}
+    return sse_event("usage", {"by_site": per_site, "totals": usage_totals(per_site), "models": models})
 
 
 async def chat_pipeline_streaming_agentic(

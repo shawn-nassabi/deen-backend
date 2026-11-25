@@ -301,3 +301,27 @@ def test_bind_json_schema_tolerates_test_doubles():
     (kwargs,) = [c.kwargs for c in double.bind.call_args_list]
     assert kwargs["output_config"]["format"]["type"] == "json_schema"
     assert "effort" not in kwargs["output_config"]
+
+
+# ---------------------------------------------------------------------------
+# Default model IDs (DEE-72 switch) with LARGE_LLM / SMALL_LLM absent
+# ---------------------------------------------------------------------------
+
+def test_defaults_are_5_5_when_env_absent():
+    proc = _load_config_in_subprocess(
+        {},
+        "import core.config as c; from agents.config.agent_config import ModelConfig; "
+        "print(c.LARGE_LLM, c.SMALL_LLM, ModelConfig().agent_model)",
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.split() == ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-5-5"]
+
+
+def test_model_config_follows_large_llm():
+    proc = _load_config_in_subprocess(
+        {"LARGE_LLM": "claude-sonnet-4-6", "SMALL_LLM": "claude-haiku-4-5-20251001"},
+        "import core.config as c; from agents.config.agent_config import ModelConfig; "
+        "print(c.LARGE_LLM, c.SMALL_LLM, ModelConfig().agent_model)",
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.split() == ["claude-sonnet-4-6", "claude-haiku-4-5-20251001", "claude-sonnet-4-6"]
