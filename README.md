@@ -346,6 +346,10 @@ _Either `DATABASE_URL` + `ASYNC_DATABASE_URL`, or all `DB\__` components must be
 | `REDIS_KEY_PREFIX`   | No       | Namespace prefix for Redis keys (default: `dev:chat`)                                                                 |
 | `REDIS_TTL_SECONDS`  | No       | Conversation TTL in seconds (default: `12000` ~3.3 hours)                                                             |
 | `REDIS_MAX_MESSAGES` | No       | Max messages kept per session (default: `30`)                                                                         |
+| `REDIS_STARTUP_WAIT_SECONDS` | No | How long the import-time Redis ping keeps retrying before the process latches the in-process fallback (default: `0` = one attempt). `docker-compose.yml` sets `15` |
+| `EXTERNAL_REDIS_URL` | No       | Docker Compose only: point the `api` container at an external Redis instead of the bundled `redis` service (see [Redis on the server](#redis-on-the-server-dee-34)) |
+
+Under Docker Compose, `REDIS_URL` from `.env` is **ignored** — `docker-compose.yml` sets it to the bundled `redis` service. `REDIS_URL` in `.env` only applies when running `uvicorn` directly.
 
 ### Memory / Personalization
 
@@ -431,10 +435,10 @@ curl http://localhost:8080/_routes
 
 ## Production Deployment (Hetzner)
 
-The backend runs on a **Hetzner Cloud** server with Docker. Caddy handles TLS termination and reverse-proxies to the FastAPI container.
+The backend runs on a **Hetzner Cloud** server with Docker. Caddy handles TLS termination and reverse-proxies to the FastAPI container. Redis runs as a third container on the same box (DEE-34).
 
 ```
-Internet → api.thedeenfoundation.com (Caddy :443) → FastAPI container (:8000)
+Internet → api.thedeenfoundation.com (Caddy :443) → FastAPI container (:8000) → Redis container (:6379, compose network only)
 ```
 
 ### Server Details
@@ -502,6 +506,22 @@ docker ps                                              # containers running?
 docker logs --tail=50 deen-backend                     # no startup errors?
 curl http://127.0.0.1:8000/health                      # container healthy (loopback publish)?
 curl https://api.thedeenfoundation.com/health          # responding via Caddy?
+```
+
+### Redis on the server (DEE-34)
+
+Redis is the `redis` service in `docker-compose.yml` (`redis:7-alpine`, container `deen-redis`) — there is no cloud Redis to provision or pay for. The standard deploy steps above start it automatically: `api` declares `depends_on: redis (service_healthy)`, so both `docker compose run --rm api ...` and `docker compose up -d` bring Redis up and wait for it first.
+
+- **Wiring**: compose sets `REDIS_URL=redis://redis:6379/0` on the `api` container, overriding whatever `REDIS_URL` is in `.env` (or in the deploy workflow's secret). No `.env` change is needed to cut over. To go back to an external Redis, add `EXTERNAL_REDIS_URL=<url>` to `.env` and run `docker compose up -d --force-recreate api`.
+- **Not exposed**: no published port — only containers on the compose network can reach it, so it runs without a password. Do not add a `ports:` entry; Docker-published ports bypass `ufw`.
+- **Cache, not a database**: persistence is off (`--save "" --appendonly no`, no volume) and memory is capped at 256 MB with `allkeys-lru`. `docker compose down` (every deploy) and host reboots empty it. That is safe: signed-in users' history is rehydrated from Postgres on their next message, long-chat summaries are regenerated on the next turn, and rate-limit windows simply restart. The only loss is the in-flight context of **anonymous** sessions, which exist nowhere else.
+- **Startup ordering**: `core/memory.py` decides Redis-vs-in-process history once per worker at import. After a host reboot Docker restarts containers without `depends_on` ordering, so compose also sets `REDIS_STARTUP_WAIT_SECONDS=15` to let the app wait for Redis rather than latching the fallback.
+
+```bash
+docker exec deen-redis redis-cli ping                 # PONG
+docker exec deen-redis redis-cli info memory | grep -E "used_memory_human|maxmemory_human"
+docker exec deen-redis redis-cli dbsize               # live keys (history, summaries, rate-limit windows)
+docker logs deen-backend 2>&1 | grep "Redis"          # expect "Redis reachable; memory persistence enabled" per worker
 ```
 
 **Connection-budget invariant (DEE-59):** the Dockerfile's gunicorn `-w 2` is
@@ -840,7 +860,7 @@ deen-backend/
 ├── alembic/                              # 11 sync DB migrations (asyncpg not used)
 ├── pytest.ini                            # marker registration + tests/db excluded by default
 ├── Dockerfile                            # Python 3.11-slim + fiqh encoder build step
-├── docker-compose.yml                    # api + caddy services
+├── docker-compose.yml                    # api + redis + caddy services
 └── caddy/Caddyfile                       # TLS termination + reverse proxy
 ```
 
@@ -886,8 +906,9 @@ Switch to the **Session Pooler** connection string (port `5432` on `pooler.supab
 
 **Redis Connection Errors**
 
-- Verify Redis is running: `redis-cli ping`
-- Check `REDIS_URL` in `.env`
+- Local (`uvicorn`): verify Redis is running with `redis-cli ping` and check `REDIS_URL` in `.env`
+- Server (Docker): `docker ps` should show `deen-redis` as `(healthy)`; `docker exec deen-redis redis-cli ping` should return `PONG`. `REDIS_URL` in `.env` is not used there — see [Redis on the server](#redis-on-the-server-dee-34)
+- `Redis not reachable; falling back to ephemeral history` in `docker logs deen-backend` means that worker is on in-process history until it restarts: fix Redis, then `docker compose up -d --force-recreate api`
 
 **Authentication Errors**
 

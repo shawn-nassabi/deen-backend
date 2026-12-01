@@ -43,6 +43,8 @@ jobs:
         # container via env_file in docker-compose.yml — no secret values
         # appear in logs because every ${{ secrets.* }} is auto-redacted by
         # GitHub Actions.
+        # DEE-34: the REDIS_URL secret is no longer what the container uses —
+        # docker-compose.yml overrides it with the bundled `redis` service.
         run: |
           umask 077
           cat > .env <<EOF

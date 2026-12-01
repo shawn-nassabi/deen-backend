@@ -34,6 +34,10 @@ SPARSE_RESULT_WEIGHT = os.getenv("SPARSE_RESULT_WEIGHT",0.2)
 REFERENCE_FETCH_COUNT = int(os.getenv("REFERENCE_FETCH_COUNT", 10))
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+# How long core/memory.py keeps retrying its import-time Redis ping before
+# latching the in-process fallback. 0 = single attempt (local dev / tests);
+# docker-compose.yml sets it so the app tolerates Redis starting a moment late.
+REDIS_STARTUP_WAIT_SECONDS = float(os.getenv("REDIS_STARTUP_WAIT_SECONDS", "0"))
 KEY_PREFIX = os.getenv("REDIS_KEY_PREFIX", "dev:chat")
 # Redis chat-history TTL. Code default 12000s = 3h20m (the old "30d" note was
 # wrong). NOTE for ops (token-cost DEE-60): the dev .env sets 1440s = 24 MINUTES
