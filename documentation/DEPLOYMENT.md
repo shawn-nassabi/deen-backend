@@ -9,6 +9,7 @@ Complete guide for deploying the Deen backend to production using Docker and EC2
 - [Environment Configuration](#environment-configuration)
 - [EC2 Deployment](#ec2-deployment)
 - [Database Setup](#database-setup)
+- [Redis](#redis)
 - [Monitoring & Logging](#monitoring--logging)
 - [Troubleshooting](#troubleshooting)
 
@@ -32,7 +33,7 @@ graph TB
 - **Application**: FastAPI in Docker container
 - **Reverse Proxy**: Caddy for HTTPS termination
 - **Database**: PostgreSQL (RDS recommended)
-- **Cache**: Redis (ElastiCache or self-hosted)
+- **Cache**: Redis — `redis` service in `docker-compose.yml`, same host (DEE-34; see [Redis](#redis))
 - **Vector DB**: Pinecone (SaaS)
 - **Authentication**: AWS Cognito
 - **LLM**: Anthropic Claude API
@@ -176,8 +177,9 @@ DENSE_RESULT_WEIGHT=0.8
 SPARSE_RESULT_WEIGHT=0.2
 REFERENCE_FETCH_COUNT=10
 
-# Redis Configuration (ElastiCache or self-hosted)
-REDIS_URL=redis://your-redis-host:6379/0
+# Redis Configuration
+# REDIS_URL is ignored under Docker Compose (the bundled `redis` service is
+# used). Set EXTERNAL_REDIS_URL only to point at an external Redis instead.
 REDIS_KEY_PREFIX=prod:chat
 REDIS_TTL_SECONDS=12000
 REDIS_MAX_MESSAGES=30
@@ -365,6 +367,25 @@ docker exec -it deen-backend alembic upgrade head
 aws rds create-db-snapshot \
   --db-instance-identifier your-db \
   --db-snapshot-identifier manual-backup-2024-01-15
+```
+
+## Redis
+
+Redis runs on the application host as the `redis` service in
+`docker-compose.yml` (DEE-34). The canonical description — wiring, why it is
+not persisted, startup ordering, and check commands — is in the README under
+"Redis on the server (DEE-34)". In short:
+
+- Started automatically by the deployment commands above (`api` depends on it
+  being healthy); no separate install step and no `.env` change.
+- `REDIS_URL` in `.env` is overridden by compose; use `EXTERNAL_REDIS_URL` to
+  opt out.
+- No published port, no persistence, 256 MB LRU cap. `docker compose down`
+  empties it; chat history for signed-in users is rehydrated from Postgres.
+
+```bash
+docker exec deen-redis redis-cli ping
+docker exec deen-redis redis-cli info memory | grep -E "used_memory_human|maxmemory_human"
 ```
 
 ## Monitoring & Logging

@@ -164,6 +164,8 @@ The streaming hot path is end-to-end async; see `documentation/async_baseline.md
 
 Redis stores per-user conversation history (`REDIS_KEY_PREFIX` namespaced). `services/memory_service.py` and `services/consolidation_service.py` handle memory operations; `core/memory.py` provides low-level Redis access. Memory admin is exposed at `/admin/memory`.
 
+On the server Redis is the `redis` service in `docker-compose.yml` (DEE-34), not a cloud instance: compose overrides `REDIS_URL` to `redis://redis:6379/0` (escape hatch: `EXTERNAL_REDIS_URL`), with persistence off and an LRU memory cap — treat it as a cache that every deploy empties. Anything that must survive a restart belongs in Postgres. `USE_REDIS` is latched at import; `REDIS_STARTUP_WAIT_SECONDS` (set by compose) makes that probe wait for a Redis that is still starting.
+
 Redis access is fully async (DEE-43): `core/memory.py` exposes `amake_history(...)` returning a custom `AsyncRedisChatMessageHistory` wrapper that loads, appends, and trims via `redis.asyncio`. The wrapper is wire-compatible with `langchain-community`'s sync version, and the sync `make_history(...)` shim is retained only for legacy code paths.
 
 ### Database
