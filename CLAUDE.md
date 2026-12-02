@@ -2,6 +2,12 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Development Instructions for Claude Code:
+
+- When performing medium to large tasks that involve code changes, research, exploration, etc... always delegate them to sub-agents.
+- The parent claude code agent acts as the orchestrator and should delegate tasks to the subagents.
+- Ensure that the subagents are Opus.
+
 ## MCP servers
 
 Project-scoped MCP servers are declared in `.mcp.json` at the repo root (committed, so they
@@ -72,16 +78,16 @@ The AI pipeline flows: HTTP request → `api/` → `core/pipeline_langgraph.py` 
 
 ### Chat endpoints (key paths)
 
-| Endpoint | Description |
-|---|---|
-| `POST /chat/stream/agentic` | Streaming agentic chat (SSE), primary endpoint |
-| `POST /chat/agentic` | Non-streaming agentic chat |
-| `GET /references` | Semantic reference lookup with sect filtering |
-| `POST /hikmah/elaborate` | Hikmah tree elaboration |
-| `GET /primers` | Personalized primer retrieval |
-| `POST /onboarding`, `GET /onboarding/me` | User onboarding profile |
-| `POST /feedback` | User feedback capture |
-| `GET /admin/memory` | Memory admin dashboard |
+| Endpoint                                 | Description                                    |
+| ---------------------------------------- | ---------------------------------------------- |
+| `POST /chat/stream/agentic`              | Streaming agentic chat (SSE), primary endpoint |
+| `POST /chat/agentic`                     | Non-streaming agentic chat                     |
+| `GET /references`                        | Semantic reference lookup with sect filtering  |
+| `POST /hikmah/elaborate`                 | Hikmah tree elaboration                        |
+| `GET /primers`                           | Personalized primer retrieval                  |
+| `POST /onboarding`, `GET /onboarding/me` | User onboarding profile                        |
+| `POST /feedback`                         | User feedback capture                          |
+| `GET /admin/memory`                      | Memory admin dashboard                         |
 
 ### Key environment variables
 
@@ -100,7 +106,7 @@ Current LLM defaults: `LARGE_LLM=claude-sonnet-4-6`, `SMALL_LLM=claude-haiku-4-5
 
 ### Agentic pipeline (LangGraph)
 
-`core/pipeline_langgraph.py` implements the active pipeline as a LangGraph graph. The agent binds **5 tools** (3 retrieval: shia/sunni/quran-tafsir; 1 translation; 1 enhancement) via `.bind_tools()` — intent and fiqh classification run deterministically in the `fiqh_classification` entry node *before* the agent, so there is no classification tool (removed in DEE-60 Phase 1; `agents/tools/` exports a few additional legacy tools that are not bound). Key early-exit conditions: `non_islamic`/`casual` classification and `fiqh` routing — when fiqh is detected, control hands off to the FAIR-RAG subsystem (see below). When adding new agentic behavior, write tests around tool-selection outcomes and these early-exit paths.
+`core/pipeline_langgraph.py` implements the active pipeline as a LangGraph graph. The agent binds **5 tools** (3 retrieval: shia/sunni/quran-tafsir; 1 translation; 1 enhancement) via `.bind_tools()` — intent and fiqh classification run deterministically in the `fiqh_classification` entry node _before_ the agent, so there is no classification tool (removed in DEE-60 Phase 1; `agents/tools/` exports a few additional legacy tools that are not bound). Key early-exit conditions: `non_islamic`/`casual` classification and `fiqh` routing — when fiqh is detected, control hands off to the FAIR-RAG subsystem (see below). When adding new agentic behavior, write tests around tool-selection outcomes and these early-exit paths.
 
 All graph nodes and bound tools are now natively async (DEE-41/DEE-42); `agent.astream()` is the streaming entry point and never blocks the event loop on LLM, Pinecone, or Redis I/O. Per-token streaming uses `chain.astream()` (DEE-40) inside an `async def` generator.
 
@@ -175,6 +181,7 @@ SQLAlchemy models in `db/models/`. 11 Alembic migrations in `alembic/versions/` 
 Include: purpose, impacted endpoints (especially `/chat/stream/agentic`), migration notes (`alembic/versions/...`), env var changes, test evidence.
 
 <!-- GSD:project-start source:PROJECT.md -->
+
 ## Project
 
 **Deen Backend — Fiqh Agentic RAG**
@@ -194,18 +201,25 @@ An enhancement to the Deen Islamic education platform's chatbot agent that enabl
 <!-- GSD:project-end -->
 
 <!-- GSD:stack-start source:codebase/STACK.md -->
+
 ## Technology Stack
 
 ## Summary
+
 ## Languages
+
 - Python 3.11 (Dockerfile base image: `python:3.11-slim`) — all application code
 - None — the project is pure Python
+
 ## Runtime
+
 - CPython 3.11 (system version: 3.11.4)
 - Virtual environment: `venv/` at project root
 - `pip` — no Poetry or pipenv
 - Lockfile: `requirements.txt` (pinned versions, committed)
+
 ## Frameworks
+
 - `fastapi==0.115.8` — HTTP framework, route definitions, dependency injection
 - `starlette==0.45.3` — ASGI foundation; SSE streaming via `StreamingResponse`
 - `uvicorn==0.34.0` — ASGI server for local dev (`uvicorn main:app --reload`)
@@ -235,7 +249,9 @@ An enhancement to the Deen Islamic education platform's chatbot agent that enabl
 - `vcrpy==7.0.0` — HTTP interaction recording/replay
 - `syrupy==4.9.1` — snapshot testing
 - `langchain-tests==0.3.20` — LangChain test utilities
+
 ## Key Dependencies
+
 - `openai==1.91.0` — direct OpenAI client (also used under LangChain)
 - `pinecone==7.3.0` — Pinecone SDK for vector index operations
 - `sentence-transformers==3.4.1` — HuggingFace sentence-transformer models; `all-mpnet-base-v2` loaded at startup via `modules/embedding/embedder.py`
@@ -252,14 +268,18 @@ An enhancement to the Deen Islamic education platform's chatbot agent that enabl
 - `aiohttp==3.12.13` — async HTTP (used by LangChain internals)
 - `orjson==3.10.18` — fast JSON
 - `ormsgpack==1.10.0` — MessagePack serialization
+
 ## Configuration
+
 - All secrets and runtime config loaded via `python-dotenv==1.0.1` in `core/config.py`
 - `.env` file at project root (not committed)
 - `db/config.py` uses `pydantic-settings` `BaseSettings` with env file loading
 - `Dockerfile` — `python:3.11-slim` base, installs `requirements.txt`, runs as non-root `appuser`
 - `docker-compose.yml` — defines `api` service (this app) and `caddy` reverse proxy service
 - No build step required; Python is interpreted
+
 ## Platform Requirements
+
 - Python 3.11
 - Redis (optional; falls back to in-process ephemeral history if unreachable)
 - PostgreSQL with SSL (`sslmode=require` in `db/session.py`)
@@ -272,10 +292,13 @@ An enhancement to the Deen Islamic education platform's chatbot agent that enabl
 <!-- GSD:stack-end -->
 
 <!-- GSD:conventions-start source:CONVENTIONS.md -->
+
 ## Conventions
 
 ## Summary
+
 ## Naming Patterns
+
 - All lowercase with underscores: `chat_persistence_service.py`, `pipeline_langgraph.py`, `hikmah_quiz_service.py`
 - Module directories use short lowercase names: `api/`, `agents/`, `core/`, `modules/`, `services/`, `db/`
 - One exception: `models/JWTBearer.py` uses PascalCase (class-name-as-filename)
@@ -287,14 +310,18 @@ An enhancement to the Deen Islamic education platform's chatbot agent that enabl
 - `snake_case`: `user_query`, `session_id`, `target_language`, `runtime_session_id`
 - Module-level constants use `UPPER_SNAKE_CASE`: `OPENAI_API_KEY`, `REDIS_URL`, `REFERENCES_MARKER`, `DEFAULT_FORMAT`, `MAX_MESSAGES`
 - `snake_case` matching the database column name: `created_at`, `updated_at`, `is_active`, `display_name`
+
 ## Code Style
+
 - No enforced formatter detected (no `.prettierrc`, `.flake8`, `pyproject.toml`, or `ruff.toml` in project root)
 - Indentation is 4 spaces consistently
 - Line length is not strictly enforced; some lines in `modules/generation/stream_generator.py` exceed 100 chars
 - Standard library imports first, then third-party, then local — this order is followed in well-maintained files (e.g., `services/chat_persistence_service.py`, `agents/core/chat_agent.py`) but not everywhere
 - Local path manipulation with `sys.path.insert(0, ...)` appears at the top of test files to allow running them as scripts:
 - `from __future__ import annotations` used in `services/chat_persistence_service.py` for forward references
+
 ## Type Annotations
+
 - All functions in `services/` layer carry type hints: return types, parameter types
 - `db/crud/base.py` uses `Generic[ModelType, ...]` with `TypeVar`
 - `agents/` layer: function signatures in `chat_agent.py` and tools are fully typed
@@ -303,7 +330,9 @@ An enhancement to the Deen Islamic education platform's chatbot agent that enabl
 - `modules/embedding/embedder.py`: `getSparseEmbedder()` — no type hints, non-snake-case name
 - `modules/generation/generator.py`: `generate_response(query: str, retrieved_docs: list)` — `list` not parameterized
 - `modules/reranking/reranker.py`: `rerank_documents(dense_results, sparse_results, no_of_docs)` — no types
+
 ## Error Handling Patterns
+
 - Catch all exceptions in route handlers and raise `HTTPException`:
 - Generic 500 error message intentional — no internal details leaked to client
 - Input validation raises `HTTPException(status_code=400, ...)` directly (not from Pydantic)
@@ -315,7 +344,9 @@ An enhancement to the Deen Islamic education platform's chatbot agent that enabl
 - Tools return error payloads instead of raising — callers check for `"error"` key in result:
 - This keeps the LangGraph graph running even when individual tools fail
 - A catch-all HTTP middleware logs the traceback and returns a generic JSON 500:
+
 ## Logging Conventions
+
 - Centralized in `core/logging_config.py` via `setup_logging()` and `get_memory_logger()`
 - Format: `%(asctime)s [%(levelname)s] %(name)s - %(message)s` with colorized level names
 - Extra dict keys on log records appended as `key=value` pairs by `ExtraFormatter`
@@ -323,7 +354,9 @@ An enhancement to the Deen Islamic education platform's chatbot agent that enabl
 - Used in `api/chat.py`, `agents/tools/retrieval_tools.py`, `modules/generation/generator.py`, and scattered throughout older code
 - `print()` calls with `[CONTEXT]`-style prefixes appear in tools: `print(f"[retrieve_shia_documents_tool] Error: {e}")`
 - Rule: Prefer `logger.*` over `print()` in new code
+
 ## Module Design and Pydantic Schemas
+
 - API request/response schemas in `models/schemas.py`: `ChatRequest`, `ElaborationRequest`, `PersonalizedPrimerResponse`, `QuizQuestionCreateRequest`
 - DB schemas in `db/schemas/`: `lessons.py`, `users.py`, `user_progress.py`, `personalized_primers.py`
 - `model_validator(mode="after")` used for cross-field validation in `QuizQuestionCreateRequest`
@@ -332,20 +365,28 @@ An enhancement to the Deen Islamic education platform's chatbot agent that enabl
 - Timestamps use `TIMESTAMP(timezone=True)` with `server_default=func.now()`
 - `db/crud/base.py` provides generic `CRUDBase[ModelType, CreateSchema, UpdateSchema]`
 - Specialized CRUD classes in `db/crud/` extend it: `db/crud/lessons.py`, `db/crud/users.py`, etc.
+
 ## Common Patterns
+
 - Streaming responses use `fastapi.responses.StreamingResponse` with `media_type="text/event-stream"`
 - SSE format: `event: <name>\ndata: <json>\n\n`
 - Events emitted: `status`, `response_chunk`, `response_end`, `hadith_references`, `quran_references`, `done`, `error`
 <!-- GSD:conventions-end -->
 
 <!-- GSD:architecture-start source:ARCHITECTURE.md -->
+
 ## Architecture
 
 ## Summary
+
 ## High-Level Pattern
+
 ```
+
 ```
+
 ## Layers and Responsibilities
+
 - Creates the FastAPI `app`, registers all routers, adds CORS and exception-catching middleware.
 - Auth dependency (`JWTBearer`) is defined here but currently commented out on most routers (optional auth via `Depends(optional_auth)` in individual routes).
 - Exposes `/_debug/db` and `/_routes` debug endpoints.
@@ -409,10 +450,15 @@ An enhancement to the Deen Islamic education platform's chatbot agent that enabl
 - Loads AWS Cognito JWKS at startup by fetching `/.well-known/jwks.json`.
 - `JWTBearer` (in `models/JWTBearer.py`) is a FastAPI `HTTPBearer` dependency that validates JWT signatures against the loaded keys.
 - `auth` (strict) and `optional_auth` (permissive) instances used across `api/` routes.
+
 ## Data Flow: Agentic Chat (Primary Path)
+
 ```
+
 ```
+
 ## State Management
+
 - `ChatState` TypedDict passed between LangGraph nodes by value within a single request.
 - LangGraph `MemorySaver` checkpointer maintains graph state across node executions within one `invoke`/`astream` call, keyed by `thread_id=session_id`.
 - Redis `RedisChatMessageHistory` keyed by `{REDIS_KEY_PREFIX}:{session_id}` (or `{user_id}:{session_id}` for authenticated users).
@@ -421,39 +467,51 @@ An enhancement to the Deen Islamic education platform's chatbot agent that enabl
 - PostgreSQL via SQLAlchemy: `chat_sessions`, `chat_messages` tables store full conversation history.
 - `user_memory_profiles` and `memory_events` tables store structured user learning notes.
 - `personalized_primers` table caches primer generation results.
+
 ## Async vs Sync Patterns
+
 - **FastAPI route handlers** are `async def` throughout.
 - **Agentic pipeline streaming** (`chat_pipeline_streaming_agentic`) is fully async: `async for event in agent.astream(...)`, returns `StreamingResponse` with an `AsyncGenerator`.
 - **LangGraph graph execution** uses `compiled_graph.astream()` (async) and `compiled_graph.ainvoke()` (async). The legacy sync `compiled_graph.invoke()` path is retained for the legacy pipeline only.
 - **LLM calls inside graph nodes** are async (`.ainvoke()`, `.astream()`). The streaming token loop in `pipeline_langgraph.py` uses `chain.astream()` inside an `async def` generator (DEE-40).
 - **Database access** is split (DEE-45): the chat router runs on `asyncpg` + `AsyncSession` via `db/async_session.py` (`Depends(get_db_async)`); all other routers still use sync SQLAlchemy via `db/session.py` (`Depends(get_db)`, `psycopg2` driver). Both engines target the same Supabase database — they're built from the same `db/config.py` settings, just different drivers. Per-router migrations to async DB are tracked in DEE-45 follow-up sub-issues.
 - **Redis** is accessed asynchronously via the in-house `AsyncRedisChatMessageHistory` wrapper backed by `redis.asyncio` (DEE-43); the sync `RedisChatMessageHistory` from `langchain_community` is kept only for legacy code paths.
+
 ## Early Exit Conditions
+
 ## Error Handling
+
 - **Global middleware** in `main.py` (`catch_exceptions_mw`) catches all unhandled exceptions, logs the traceback, and returns `{"detail": "internal_error"}` with HTTP 500.
 - **Route handlers** have explicit try/except blocks, logging to stdout and raising `HTTPException(500)`.
 - **LangGraph nodes** catch exceptions internally, append to `state["errors"]`, and set `state["should_end"] = True` rather than raising.
 - **Tool functions** (`agents/tools/`) catch exceptions and return error dicts (`{"error": str(e), "documents": []}`) rather than raising, preventing graph termination on retrieval failure.
 - **Streaming error recovery**: if `assistant_text` was partially collected before an error, `pipeline_langgraph.py` still attempts to persist it to Redis history.
+
 ## Key Architectural Decisions
+
 <!-- GSD:architecture-end -->
 
 <!-- GSD:workflow-start source:GSD defaults -->
+
 ## GSD Workflow Enforcement
 
 Before using Edit, Write, or other file-changing tools, start work through a GSD command so planning artifacts and execution context stay in sync.
 
 Use these entry points:
+
 - `/gsd:quick` for small fixes, doc updates, and ad-hoc tasks
 - `/gsd:debug` for investigation and bug fixing
 - `/gsd:execute-phase` for planned phase work
 
 Do not make direct repo edits outside a GSD workflow unless the user explicitly asks to bypass it.
+
 <!-- GSD:workflow-end -->
 
 <!-- GSD:profile-start -->
+
 ## Developer Profile
 
 > Profile not yet configured. Run `/gsd:profile-user` to generate your developer profile.
 > This section is managed by `generate-claude-profile` -- do not edit manually.
+
 <!-- GSD:profile-end -->
