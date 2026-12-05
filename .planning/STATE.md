@@ -98,6 +98,7 @@ None.
 | 260707-pxt | DEE-67 reference-lookup selected-language translations — Postgres sidecar table + join-after-retrieval enrichment (/references + SSE) + offline build-not-run batch MT job (personal key / Sonnet 5) | 2026-07-08 | cfc65d7 | Verified (migration pending live apply) | [260707-pxt-dee-67-reference-lookup-selected-languag](./quick/260707-pxt-dee-67-reference-lookup-selected-languag/) |
 | 260708-ecy | DEE-67 follow-up: hold Quran MT out of translate_references.py via DISABLED_REF_TYPES guard (--ref-type all → hadith+tafsir only) + deterministic tests | 2026-07-08 | 1eec98f | Complete | [260708-ecy-dee-67-follow-up-disable-quran-mt-in-scr](./quick/260708-ecy-dee-67-follow-up-disable-quran-mt-in-scr/) |
 | 261125-ocd | DEE-72 migrate LARGE_LLM to claude-sonnet-5-5 and SMALL_LLM to claude-haiku-5-5 (per-model settings, JSON-schema structured output, fail-closed fiqh classification, refusal handling) | 2026-11-25 | d1f1cd1 | Complete (live bench + judge passed: -16% cost, judge 19-2-3) | [261125-ocd-migrate-large-llm-to-claude-sonnet-5-5](./quick/261125-ocd-migrate-large-llm-to-claude-sonnet-5-5/) |
+| fast | DEE-72 follow-up: CLAUDE.md model defaults -> Sonnet/Haiku 5.5, plus 5.5 request-settings notes | 2026-12-05 | (this commit) | Complete | - |
 
 ## Session Continuity
 
