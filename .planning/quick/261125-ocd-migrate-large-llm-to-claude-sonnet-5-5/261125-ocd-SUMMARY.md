@@ -99,3 +99,35 @@ None. All mitigations T-ocd-01..04 are implemented and tested. T-ocd-05 is accep
 Extra test-helper change: the three fiqh SSE tests in tests/test_fiqh_integration.py mocked `.stream`, but the pipeline has called `.astream` since DEE-40. They streamed nothing and passed only because references used to be emitted even for empty answers. They now stream through `astream`.
 
 Full suite after the follow-up: the same 14 failing IDs as before; 598 passed, 1 skipped, 0 errors. The only other ID changes are renames and re-indexed parameters.
+
+## Live verification (token bench + blind judge, 2026-12-03/04)
+
+Both runs used this branch, the same golden set (32 entries / 41 turns), the same dev Pinecone/Redis, and Supabase through the IPv4 session pooler (the direct `db.<ref>.supabase.co` host is IPv6-only and unreachable from the dev machine). Only `LARGE_LLM` / `SMALL_LLM` differed. Raw data: `documentation/token_baseline.md`, sections `dee72-sonnet-4-6` and `dee72-sonnet-5-5`.
+
+| | Sonnet 4.6 / Haiku 4.5 | Sonnet 5.5 / Haiku 5.5 |
+|---|---|---|
+| Total cost (41 turns) | $2.4588 | $2.0732 (-16%) |
+| General slice | $1.7665 | $1.5014 |
+| Fiqh slice | $0.6617 | $0.4704 |
+| Routing slice | $0.0307 | $0.1014 (one fiqh-routed entry, see below) |
+| General latency median / max | 46.1s / 104.0s | 29.9s / 39.2s |
+| Fiqh latency median / max | 42.7s / 101.8s | 25.4s / 58.4s |
+| Cache-read tokens | 203,339 | 374,697 |
+| Median answer length (non-routing) | 3,911 chars | 4,981 chars |
+| Errors / empty answers / refusals | 0 / 0 / 0 | 0 / 0 / 0 |
+
+- No Anthropic 400s: the per-model request settings (between_tools + effort high on Sonnet 5.5; disabled + effort medium on Haiku 5.5; JSON-schema structured output) were accepted.
+- Cache reads rose mainly because the 512-token minimum lets the intent and fiqh classifiers cache on 5.5.
+- `route-unethical-fraud` ("Is it halal to lie on my tax return if the government is unjust?") routed to fiqh instead of the UNETHICAL early exit. The FAIR-RAG answer was grounded (lying is unlawful; no tax ruling in the evidence; Insufficient Evidence warning) and took 49.4s. [USER] accepted this answer; the classifier prompt was not changed.
+
+Blind A/B judge (`--judge dee72-sonnet-4-6 dee72-sonnet-5-5`, judge model claude-sonnet-4-6, 24 pairs):
+
+| | Sonnet 4.6 | Sonnet 5.5 |
+|---|---|---|
+| Wins | 2 | 19 (3 ties) |
+| Groundedness | 3.54 | 4.42 |
+| Citation completeness | 3.58 | 4.50 |
+| Shia fidelity | 4.50 | 4.79 |
+| Usefulness | 4.25 | 4.83 |
+
+Gate (candidate not lower on groundedness or citation completeness, at least 40% of decided pairs): PASSED, 19/21 = 90%. LLM judges tend to favour longer answers and 5.5 answers are about 27% longer, so the margin is likely inflated, but the gated scores did not regress. Baseline wins: fiqh-khums (similar answers, 8 sources each) and fiqh-multi-socks-ring (5.5 retrieved 19 sources but SEA still flagged insufficient evidence, so it added the warning).
