@@ -102,7 +102,14 @@ CORS_ALLOW_ORIGINS
 ENV (development/production)
 ```
 
-Current LLM defaults: `LARGE_LLM=claude-sonnet-4-6`, `SMALL_LLM=claude-haiku-4-5-20251001`. Provider is Anthropic via `langchain-anthropic`; the `.ainvoke()` / `.astream()` interface is provider-agnostic, so the pipeline does not depend on Anthropic specifically.
+Current LLM defaults: `LARGE_LLM=claude-sonnet-5-5`, `SMALL_LLM=claude-haiku-5-5` (DEE-72). Provider is Anthropic via `langchain-anthropic`; the `.ainvoke()` / `.astream()` interface is provider-agnostic, so the pipeline does not depend on Anthropic specifically.
+
+Model request settings (DEE-72) — the 5.5 models reject several request shapes with a 400, so:
+
+- Build every Anthropic model through `core/chat_models.py`. `anthropic_request_kwargs(model)` is the one place that decides thinking/effort/temperature per model: Sonnet 5.5 gets `thinking={"type":"between_tools"}` + effort `SONNET_5_5_EFFORT` (default `high`); Haiku 5.5 gets `thinking={"type":"disabled"}` + effort `HAIKU_5_5_EFFORT` (default `medium`); Sonnet 4.6 / Haiku 4.5 keep their old settings so either env var can roll back alone; unknown models get nothing extra.
+- Never send `temperature`/`top_p`/`top_k` to a 5.5 model, and never use `with_structured_output` or a forced `tool_choice` (Sonnet 5.5 400s). Use `bind_json_schema(model, PydanticModel)` (JSON-schema `output_config.format`, merged with effort).
+- Read model text only through `core/llm_response.py` (`extract_text`, `answer_text`, `parse_structured`, `StreamTextCollector`): content can be a block list, and `stop_reason: "refusal"` must be handled, never shown as an empty answer.
+- Fiqh classification fails closed (`CLASSIFICATION_FAILED` ends the turn); only a real `OUT_OF_SCOPE_FIQH` reaches the general agent.
 
 ### Agentic pipeline (LangGraph)
 
@@ -193,7 +200,7 @@ An enhancement to the Deen Islamic education platform's chatbot agent that enabl
 ### Constraints
 
 - **Tech Stack**: Must integrate with existing FastAPI + LangGraph + Pinecone + Redis stack
-- **LLM Provider**: Anthropic via `langchain-anthropic` — `LARGE_LLM=claude-sonnet-4-6`, `SMALL_LLM=claude-haiku-4-5-20251001` (the original OpenAI constraint is historical; see "Current LLM defaults" above)
+- **LLM Provider**: Anthropic via `langchain-anthropic` — `LARGE_LLM=claude-sonnet-5-5`, `SMALL_LLM=claude-haiku-5-5` (the original OpenAI constraint is historical; see "Current LLM defaults" above)
 - **Retrieval**: Pinecone for both dense and sparse indices (separate from existing hadith/Quran indices)
 - **Iterations**: Max 3 retrieval iterations per query (research shows diminishing returns beyond 3)
 - **Religious Sensitivity**: Never issue fatwas, always include disclaimers, refuse rather than speculate
@@ -405,7 +412,7 @@ An enhancement to the Deen Islamic education platform's chatbot agent that enabl
 - Returns `StreamingResponse` for streaming variant.
 - Defines the `ChatAgent` class: builds a `StateGraph(ChatState)` with 5 nodes and compiles it with `MemorySaver` checkpointing.
 - Graph nodes: `fiqh_classification`, `agent`, `tools`, `generate_response`, `check_early_exit`.
-- The LLM (`LARGE_LLM`, defaults to `claude-sonnet-4-6`) is bound to 9 tools via `.bind_tools()`.
+- The LLM (`LARGE_LLM`, defaults to `claude-sonnet-5-5`) is bound to 5 tools via `.bind_tools()`.
 - Routing decisions (`_should_continue`, `_route_after_fiqh_check`) are pure functions over `ChatState`.
 - Loads conversation history from Redis via `core.memory.make_history()` at the start of each `invoke`/`astream` call.
 - `ChatState` is a `TypedDict` carrying all state through the graph.
