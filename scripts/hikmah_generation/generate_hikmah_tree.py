@@ -34,6 +34,7 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 from langchain_core.tools import tool
 from langchain_core.messages import HumanMessage, SystemMessage
+from core.llm_response import LLMNoAnswerError, answer_text, extract_text, is_refusal
 from langgraph.graph import StateGraph, END
 
 from modules.retrieval.retriever import retrieve_shia_documents, retrieve_quran_documents
@@ -161,6 +162,12 @@ def slugify(text: str) -> str:
     return text.strip('-')
 
 
+def _json_text(response) -> str:
+    """Text for parse_json_from_llm; a refusal reads as "" so it counts as a
+    parse failure and the caller's existing retry runs (DEE-72)."""
+    return "" if is_refusal(response) else extract_text(response)
+
+
 def parse_json_from_llm(text: str) -> Optional[dict]:
     """Extract and parse JSON from an LLM response, handling markdown code fences."""
     if not text:
@@ -257,13 +264,20 @@ def init_llm(model_choice: str):
 
     if model_choice == "default":
         from core.config import LARGE_LLM, ANTHROPIC_API_KEY
+        from core.chat_models import anthropic_request_kwargs
         from langchain_anthropic import ChatAnthropic
         if not LARGE_LLM:
             raise ValueError("LARGE_LLM is not set in .env")
         print(f"[{timestamp()}] Using model: {LARGE_LLM} (Anthropic)")
-        _llm = ChatAnthropic(model=LARGE_LLM, api_key=ANTHROPIC_API_KEY, max_tokens=4096)
+        # DEE-72: per-model settings (thinking/effort on 5.5, nothing extra on
+        # 4.6); 8000 max_tokens for the ~30% larger 5.5 tokenizer.
+        _llm = ChatAnthropic(
+            model=LARGE_LLM, api_key=ANTHROPIC_API_KEY, max_tokens=8000,
+            **anthropic_request_kwargs(LARGE_LLM),
+        )
     else:
         from core.config import ANTHROPIC_API_KEY
+        from core.chat_models import anthropic_request_kwargs
         from langchain_anthropic import ChatAnthropic
         if not ANTHROPIC_API_KEY:
             raise ValueError(
@@ -272,7 +286,10 @@ def init_llm(model_choice: str):
             )
         model_id = "claude-sonnet-4-6" if model_choice == "sonnet" else "claude-opus-4-6"
         print(f"[{timestamp()}] Using model: {model_id} (Anthropic)")
-        _llm = ChatAnthropic(model=model_id, api_key=ANTHROPIC_API_KEY, max_tokens=4096)
+        _llm = ChatAnthropic(
+            model=model_id, api_key=ANTHROPIC_API_KEY, max_tokens=4096,
+            **anthropic_request_kwargs(model_id),  # empty for 4.6 / Opus
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -291,7 +308,7 @@ def llm_split_content(source_content: str, target_lessons: int) -> dict:
             SystemMessage(content=prompt + extra),
             HumanMessage(content=f"Source content to split into lessons:\n\n{source_content}")
         ])
-        result = parse_json_from_llm(response.content)
+        result = parse_json_from_llm(_json_text(response))
         if result and "lessons" in result:
             num_lessons = len(result["lessons"])
             total_pages = sum(len(l.get("pages", [])) for l in result["lessons"])
@@ -317,8 +334,14 @@ def llm_enrich_page(draft_content: str, page_title: str,
         SystemMessage(content=PAGE_ENRICHMENT_SYSTEM),
         HumanMessage(content=user_msg)
     ])
-    print(f"[{timestamp()}]     Done ({len(response.content.split())} words)")
-    return response.content
+    try:
+        enriched = answer_text(response)
+    except LLMNoAnswerError as exc:
+        # Refusal or empty output: keep the draft so a page is never blanked.
+        print(f"[{timestamp()}]     WARNING: no enriched text ({type(exc).__name__}); keeping the draft content")
+        return draft_content
+    print(f"[{timestamp()}]     Done ({len(enriched.split())} words)")
+    return enriched
 
 
 def llm_generate_quiz(lesson_title: str, combined_content: str) -> list:
@@ -332,7 +355,7 @@ def llm_generate_quiz(lesson_title: str, combined_content: str) -> list:
             SystemMessage(content=MCQ_GENERATION_SYSTEM + extra),
             HumanMessage(content=f"Lesson: {lesson_title}\n\nContent:\n\n{combined_content}")
         ])
-        result = parse_json_from_llm(response.content)
+        result = parse_json_from_llm(_json_text(response))
         if result and "mcqs" in result:
             print(f"[{timestamp()}]     {len(result['mcqs'])} questions")
             return result["mcqs"]
@@ -353,7 +376,7 @@ def llm_generate_summary(lesson_title: str, combined_content: str) -> dict:
             SystemMessage(content=SUMMARY_GENERATION_SYSTEM + extra),
             HumanMessage(content=f"Lesson: {lesson_title}\n\nContent:\n\n{combined_content}")
         ])
-        result = parse_json_from_llm(response.content)
+        result = parse_json_from_llm(_json_text(response))
         if result and "summary" in result:
             print(f"[{timestamp()}]     {result.get('estimated_minutes', '?')} min")
             return result

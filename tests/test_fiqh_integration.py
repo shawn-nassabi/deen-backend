@@ -14,6 +14,7 @@ from typing import AsyncGenerator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from types import SimpleNamespace
 
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
@@ -74,6 +75,16 @@ def _parse_sse_chunks(chunks: list[str]) -> list[dict]:
     return events
 
 
+def _astream_of(*texts):
+    """Generator-model stand-in: the pipeline streams via `.astream` (DEE-40);
+    the old `.stream.return_value` mocks streamed nothing. DEE-72: an empty
+    stream now yields the failure message without fiqh_references."""
+    async def _astream(*args, **kwargs):
+        for t in texts:
+            yield SimpleNamespace(content=t, response_metadata={})
+    return _astream
+
+
 async def _collect_sse(gen) -> list[dict]:
     """Collect all SSE events from an async generator (StreamingResponse body)."""
     from fastapi.responses import StreamingResponse
@@ -123,10 +134,8 @@ class TestFiqhSSEPath:
 
             with patch("core.pipeline_langgraph.ChatAgent", MockAgent):
                     mock_model_instance = MagicMock()
-                    mock_model_instance.stream.return_value = [
-                        MagicMock(content="Based on Sistani's ruling [1], "),
-                        MagicMock(content="wudu is required."),
-                    ]
+                    mock_model_instance.astream = _astream_of(
+                        "Based on Sistani's ruling [1], ", "wudu is required.")
 
                     with patch("core.chat_models.get_generator_model", return_value=mock_model_instance):
                         from core.pipeline_langgraph import chat_pipeline_streaming_agentic
@@ -159,7 +168,7 @@ class TestFiqhSSEPath:
 
             with patch("core.pipeline_langgraph.ChatAgent", MockAgent):
                     mock_model_instance = MagicMock()
-                    mock_model_instance.stream.return_value = [MagicMock(content="wudu is required [1].")]
+                    mock_model_instance.astream = _astream_of("wudu is required [1].")
 
                     with patch("core.chat_models.get_generator_model", return_value=mock_model_instance):
                         with patch("services.chat_persistence_service.append_turn_to_runtime_history"):
@@ -191,7 +200,7 @@ class TestFiqhSSEPath:
 
             with patch("core.pipeline_langgraph.ChatAgent", MockAgent):
                     mock_model_instance = MagicMock()
-                    mock_model_instance.stream.return_value = [MagicMock(content="answer [1].")]
+                    mock_model_instance.astream = _astream_of("answer [1].")
 
                     with patch("core.chat_models.get_generator_model", return_value=mock_model_instance):
                         with patch("services.chat_persistence_service.append_turn_to_runtime_history"):
@@ -301,19 +310,26 @@ class TestFiqhRouting:
             result = router(s)
             assert result == "fiqh", f"Expected 'fiqh' for {category}, got {result}"
 
-    def test_out_of_scope_routes_to_exit(self):
-        """OUT_OF_SCOPE_FIQH and UNETHICAL route to 'exit'."""
+    def test_out_of_scope_routes_to_continue(self):
+        """OUT_OF_SCOPE_FIQH (general Islamic question) routes to the general agent."""
         router = self._get_router()
-        for category in ["OUT_OF_SCOPE_FIQH", "UNETHICAL"]:
-            s = create_initial_state("q", "s")
-            s["fiqh_category"] = category
-            result = router(s)
-            assert result == "exit", f"Expected 'exit' for {category}, got {result}"
+        s = create_initial_state("Who was Imam Ali?", "s")
+        s["fiqh_category"] = "OUT_OF_SCOPE_FIQH"
+        assert router(s) == "continue"
 
-    def test_empty_category_routes_to_continue(self):
-        """Empty fiqh_category (non-fiqh query) routes to 'continue'."""
+    def test_unethical_routes_to_exit(self):
+        """UNETHICAL routes to 'exit'."""
+        router = self._get_router()
+        s = create_initial_state("q", "s")
+        s["fiqh_category"] = "UNETHICAL"
+        assert router(s) == "exit"
+
+    def test_empty_category_routes_to_exit(self):
+        """DEE-72 allowlist: an empty fiqh_category now EXITS (only
+        OUT_OF_SCOPE_FIQH continues). In production "" reaches the router only
+        for casual / non-Islamic turns, which exit earlier anyway."""
         router = self._get_router()
         s = create_initial_state("Who was Imam Ali?", "s")
         s["fiqh_category"] = ""
         result = router(s)
-        assert result == "continue"
+        assert result == "exit"

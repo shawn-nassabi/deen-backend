@@ -201,9 +201,12 @@ Please enhance the query. Please don't make the enhanced query much longer than 
 """
 
 
-# NOT refactored to make_cached_system_message — SMALL_LLM (Haiku 4.5) requires
-# 4096-token minimum; enhancer system prompt is ~330 tokens (guaranteed cost
-# increase with zero cache hits if cache_control were applied).
+# NOT refactored to make_cached_system_message. The original reason was Haiku
+# 4.5's 4096-token minimum cacheable prefix. Haiku 5.5 and Sonnet 5.5 have a
+# 512-token minimum, but the enhancer system prompt (~330 tokens on the old
+# tokenizer) is estimated at ~430 tokens on the 5.5 tokenizer — still below
+# 512, so cache_control would add write cost with zero cache hits. Left
+# uncached for now (DEE-72; estimate, not measured).
 enhancer_prompt_template = ChatPromptTemplate.from_messages(
     [
       ("system", enhancerSystemTemplate),
@@ -225,7 +228,8 @@ Lesson Summary: {lesson_summary}
 """
 
 
-# NOT refactored — same reason as enhancer_prompt_template above.
+# NOT refactored — same reason as enhancer_prompt_template above (below the
+# 512-token minimum on the 5.5 models, 4096 on Haiku 4.5).
 elaboration_enhancer_prompt_template = ChatPromptTemplate.from_messages(
     [("system", enhancerSystemTemplate), ("user", elaborationEnhancerUserTemplate)]
 )

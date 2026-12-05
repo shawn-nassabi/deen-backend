@@ -54,3 +54,5 @@ EARLY_EXIT_NON_ISLAMIC = """I am not allowed to answer that question. I speciali
 EARLY_EXIT_CASUAL = "Wa alaykum assalam! I'm here to help with questions about Twelver Shia Islam — feel free to ask anything about theology, history, the Quran, the Imams, or Islamic practice."
 
 EARLY_EXIT_FIQH = """This is a fiqh-related question. My capabilities are not ready yet to answer such queries. Please consult a qualified scholar."""
+
+EARLY_EXIT_FIQH_UNAVAILABLE = "I can't check this question right now. Please try again in a moment."

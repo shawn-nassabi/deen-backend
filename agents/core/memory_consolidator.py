@@ -18,6 +18,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), '..', '..'))
 from agents.models.user_memory_models import UserMemoryProfile
 from agents.prompts.memory_prompts import memory_consolidation_prompt
 from core.chat_models import get_generator_model
+from core.llm_response import extract_text, is_refusal
 from services.consolidation_service import ConsolidationService
 from core.logging_config import get_memory_logger
 
@@ -277,9 +278,11 @@ class MemoryConsolidator:
             memory_consolidation_prompt.format_messages(**prompt_input)
         )
         
-        # Parse the response
+        # Parse the response. Text is read once; a refusal reads as "" so
+        # json.loads falls into the JSONDecodeError fallback below.
+        response_text = "" if is_refusal(response) else extract_text(response)
         try:
-            response_content = response.content
+            response_content = response_text
             
             # Try to extract JSON from response if it contains other text
             if '```json' in response_content:
@@ -295,7 +298,7 @@ class MemoryConsolidator:
             return consolidation_result
         except json.JSONDecodeError as e:
             logger.warning("JSON parsing failed during consolidation", extra={"error": str(e)})
-            logger.debug("Consolidation LLM raw response", extra={"content": response.content[:200]})
+            logger.debug("Consolidation LLM raw response", extra={"content": response_text[:200]})
             # Fallback consolidation if JSON parsing fails
             return await self._fallback_consolidation(memory_data)
     
