@@ -15,6 +15,16 @@ class _FakeLLM:
         return AIMessage(content="done")
 
 
+def _async_recorder(calls: list):
+    """Async stand-in for chat_persistence_service.aappend_turn_to_runtime_history,
+    which the streaming pipeline awaits (DEE-43)."""
+
+    async def _record(**kwargs) -> None:
+        calls.append(kwargs)
+
+    return _record
+
+
 def _make_agent(monkeypatch, config=None):
     monkeypatch.setattr(ChatAgent, "_create_llm_with_tools", lambda self: _FakeLLM())
     return ChatAgent(config or AgentConfig())
@@ -143,8 +153,10 @@ def test_streaming_pipeline_uses_runtime_history_and_appends_once(monkeypatch):
     captured = {"history": None, "append_calls": []}
 
     class FakeHistory:
-        def __init__(self):
-            self.messages = [HumanMessage(content="Earlier context")]
+        """Stands in for core.memory.AsyncRedisChatMessageHistory (DEE-43)."""
+
+        async def aget_messages(self):
+            return [HumanMessage(content="Earlier context")]
 
     class FakeAgent:
         def __init__(self, config):
@@ -169,7 +181,7 @@ def test_streaming_pipeline_uses_runtime_history_and_appends_once(monkeypatch):
                 }
             }
 
-    def fake_make_history(session_id):
+    def fake_amake_history(session_id):
         assert session_id == "runtime-key"
         return FakeHistory()
 
@@ -177,18 +189,18 @@ def test_streaming_pipeline_uses_runtime_history_and_appends_once(monkeypatch):
         captured["history"] = payload  # payload is now the chat_history list directly
         return "Generated answer"
 
-    def fake_append_turn_to_runtime_history(**kwargs):
+    async def fake_append_turn_to_runtime_history(**kwargs):
         captured["append_calls"].append(kwargs)
 
     monkeypatch.setattr(pipeline_langgraph, "ChatAgent", FakeAgent)
-    monkeypatch.setattr("core.memory.make_history", fake_make_history)
+    monkeypatch.setattr("core.memory.amake_history", fake_amake_history)
     monkeypatch.setattr(
         "core.prompt_templates.generator_messages",
         lambda query, references, target_language, chat_history: chat_history,
     )
     monkeypatch.setattr("core.chat_models.get_generator_model", lambda: RunnableLambda(fake_model_fn))
     monkeypatch.setattr(
-        "services.chat_persistence_service.append_turn_to_runtime_history",
+        "services.chat_persistence_service.aappend_turn_to_runtime_history",
         fake_append_turn_to_runtime_history,
     )
 
@@ -234,8 +246,8 @@ def test_streaming_pipeline_early_exit_appends_once(monkeypatch):
 
     monkeypatch.setattr(pipeline_langgraph, "ChatAgent", FakeAgent)
     monkeypatch.setattr(
-        "services.chat_persistence_service.append_turn_to_runtime_history",
-        lambda **kwargs: append_calls.append(kwargs),
+        "services.chat_persistence_service.aappend_turn_to_runtime_history",
+        _async_recorder(append_calls),
     )
 
     async def _run():
@@ -262,15 +274,19 @@ def test_streaming_pipeline_early_exit_appends_once(monkeypatch):
 
 
 def test_retrieve_quran_tafsir_tool_returns_error_payload(monkeypatch):
+    async def _raise_unconfigured(query, no_of_docs):
+        raise ValueError("QURAN_DENSE_INDEX_NAME is not configured.")
+
+    # The tool is async and awaits the async retriever (DEE-41/DEE-42).
     monkeypatch.setattr(
-        "modules.retrieval.retriever.retrieve_quran_documents",
-        lambda query, no_of_docs: (_ for _ in ()).throw(
-            ValueError("QURAN_DENSE_INDEX_NAME is not configured.")
-        ),
+        "modules.retrieval.retriever.aretrieve_quran_documents",
+        _raise_unconfigured,
     )
 
-    result = retrieve_quran_tafsir_tool.invoke(
-        {"query": "Quranic evidence for Imamate", "num_documents": 3}
+    result = asyncio.run(
+        retrieve_quran_tafsir_tool.ainvoke(
+            {"query": "Quranic evidence for Imamate", "num_documents": 3}
+        )
     )
 
     assert result["documents"] == []
@@ -301,8 +317,8 @@ def test_streaming_pipeline_surfaces_quran_retrieval_unavailable_message(monkeyp
 
     monkeypatch.setattr(pipeline_langgraph, "ChatAgent", FakeAgent)
     monkeypatch.setattr(
-        "services.chat_persistence_service.append_turn_to_runtime_history",
-        lambda **kwargs: append_calls.append(kwargs),
+        "services.chat_persistence_service.aappend_turn_to_runtime_history",
+        _async_recorder(append_calls),
     )
 
     async def _run():
