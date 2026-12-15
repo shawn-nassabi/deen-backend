@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-05-04 after v1.4 milestone archived)
 Milestone v1.4 complete — all 3 phases, 9 plans shipped.
 Next: `/gsd-new-milestone` to define v1.5 requirements and roadmap.
 Status: v1.4 milestone complete — OBS-02 human action required after next deploy
-Last activity: 2026-07-22 — Completed quick task 260722-ffh: DEE-69 per-language hikmah lessons + quiz (lesson_translations sidecar + sync read-time projection + offline build-not-run MT job; 27 new tests pass, verified 7/7)
+Last activity: 2026-12-15 — Completed quick task 261214-sqx: fixed 9 outdated test mocks in streaming pipeline + primer service tests (test-only)
 
 Progress bar: `▓▓▓▓▓▓░░░░` 67% (2/3 phases complete)
 
@@ -100,6 +100,7 @@ None.
 | 260722-ffh | DEE-69 per-language hikmah tree lessons + quiz — lesson_translations field-level sidecar (PK entity_type/entity_id/field/language) + SYNC read-time projection into lessons/lesson-content/hikmah-trees + learner-facing quiz (EN/AR fallback) + offline build-not-run claude-CLI batch MT job (source_hash staleness; hardened Qur'an-preservation prompt — no structural marker exists) | 2026-07-22 | a73dd3c | Verified (migration pending live apply) | [260722-ffh-dee-69-per-language-hikmah-tree-lessons-](./quick/260722-ffh-dee-69-per-language-hikmah-tree-lessons-/) |
 | 261125-ocd | DEE-72 migrate LARGE_LLM to claude-sonnet-5-5 and SMALL_LLM to claude-haiku-5-5 (per-model settings, JSON-schema structured output, fail-closed fiqh classification, refusal handling) | 2026-11-25 | d1f1cd1 | Complete (live bench + judge passed: -16% cost, judge 19-2-3) | [261125-ocd-migrate-large-llm-to-claude-sonnet-5-5](./quick/261125-ocd-migrate-large-llm-to-claude-sonnet-5-5/) |
 | fast | DEE-72 follow-up: CLAUDE.md model defaults -> Sonnet/Haiku 5.5, plus 5.5 request-settings notes | 2026-12-05 | (this commit) | Complete | - |
+| 261214-sqx | Fix outdated test mocks: streaming pipeline tests to async history/persistence + async Quran tool; primer tests to lesson_crud/primers_model, filter=True, capped-similarity scoring (test-only, 9 failures fixed) | 2026-12-15 | f415dc1 | Complete (full suite 648 passed; 3 remaining are wall-clock concurrency gates) | [261214-sqx-fix-outdated-test-mocks-in-streaming-pip](./quick/261214-sqx-fix-outdated-test-mocks-in-streaming-pip/) |
 
 ## Session Continuity
 

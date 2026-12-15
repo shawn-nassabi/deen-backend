@@ -470,7 +470,11 @@ class TestFetchUserSignals:
         ]
         primer_service.embedding_service.calculate_signal_quality.return_value = 0.8
 
-        signals = primer_service._fetch_user_signals("user123", lesson_id=1, lesson_tags=["tajweed"])
+        # The embeddings path only runs when filtering is requested (filter=True);
+        # filter=False returns all notes unfiltered.
+        signals = primer_service._fetch_user_signals(
+            "user123", lesson_id=1, lesson_tags=["tajweed"], filter=True
+        )
 
         assert signals["available"] is True
         assert signals["similarity_based"] is True
@@ -496,15 +500,19 @@ class TestSimilarityQualityAssessment:
 
         score = primer_service._assess_similarity_quality(signals)
 
-        # Should score: 0.6 (similarity capped) + 0.2 (3 notes) + 0.2 (interactions) = 1.0
-        assert score == 1.0
+        # Score is avg_similarity capped at SIGNAL_QUALITY_THRESHOLD (the note and
+        # interaction bonuses were removed with the embedding-based scoring), so a
+        # strong match scores exactly the threshold and passes the gate.
+        assert score == primer_service_module.SIGNAL_QUALITY_THRESHOLD
+        assert score >= primer_service_module.SIGNAL_QUALITY_THRESHOLD
 
     def test_assess_similarity_quality_medium(self, primer_service):
-        """Test similarity quality with medium avg_similarity"""
+        """Test similarity quality just below the threshold fails the gate"""
+        just_below = primer_service_module.SIGNAL_QUALITY_THRESHOLD - 0.05
         signals = {
             "available": True,
             "similarity_based": True,
-            "avg_similarity": 0.5,
+            "avg_similarity": just_below,
             "learning_notes": [{"id": "1"}],
             "interest_notes": [],
             "knowledge_notes": [],
@@ -513,8 +521,10 @@ class TestSimilarityQualityAssessment:
 
         score = primer_service._assess_similarity_quality(signals)
 
-        # Should score: 0.5 (similarity) + 0.1 (1 note) + 0.1 (5-9 interactions) = 0.7
-        assert 0.6 <= score <= 0.8
+        # Below the cap the score is the raw avg_similarity; notes and
+        # interactions no longer add a bonus.
+        assert score == pytest.approx(just_below)
+        assert score < primer_service_module.SIGNAL_QUALITY_THRESHOLD
 
     def test_assess_similarity_quality_low(self, primer_service):
         """Test similarity quality with low avg_similarity"""
@@ -614,8 +624,9 @@ class TestGenerationFlow:
     @pytest.mark.asyncio
     async def test_generate_with_insufficient_signals(self, primer_service, mock_db, sample_lesson):
         """Test generation returns fallback when signals are insufficient"""
-        # Mock lesson retrieval
-        with patch('services.primer_service.lesson_crud') as mock_lesson_crud:
+        # Mock lesson retrieval. The service imports lesson_crud inside the
+        # method, so patch it where it is defined.
+        with patch('db.crud.lessons.lesson_crud') as mock_lesson_crud:
             mock_lesson_crud.get.return_value = sample_lesson
 
             # Mock user profile with low quality signals
@@ -626,10 +637,13 @@ class TestGenerationFlow:
             low_quality_profile.preference_notes = []
             low_quality_profile.total_interactions = 1
             mock_db.query.return_value.filter.return_value.first.return_value = low_quality_profile
+            # No embeddings -> tag-based fallback signals
+            primer_service.embedding_service.has_note_embeddings.return_value = False
 
-            # Mock cache check (no cache)
+            # Mock cache check (no cache). The signal-quality gate only runs
+            # when filtering is enabled (filter=True).
             with patch.object(primer_service, '_get_cached_primer', return_value=None):
-                result = await primer_service.generate_personalized_primer("user123", 1)
+                result = await primer_service.generate_personalized_primer("user123", 1, filter=True)
 
                 assert result["personalized_available"] is False
                 assert result["personalized_bullets"] == []
@@ -654,7 +668,7 @@ class TestGenerationFlow:
     @pytest.mark.asyncio
     async def test_generate_bypasses_cache_with_force_refresh(self, primer_service, mock_db, sample_lesson, sample_user_profile):
         """Test generation bypasses cache when force_refresh is True"""
-        with patch('services.primer_service.lesson_crud') as mock_lesson_crud:
+        with patch('db.crud.lessons.lesson_crud') as mock_lesson_crud:
             mock_lesson_crud.get.return_value = sample_lesson
             mock_db.query.return_value.filter.return_value.first.return_value = sample_user_profile
 
@@ -662,16 +676,20 @@ class TestGenerationFlow:
             mock_llm_response = Mock()
             mock_llm_response.content = '{"personalized_bullets": ["New bullet 1", "New bullet 2"]}'
 
-            with patch('services.primer_service.small_llm') as mock_llm:
+            with patch.object(primer_service_module, 'primers_model') as mock_llm, \
+                    patch.object(primer_service, '_fetch_lesson_content', return_value=[]):
                 mock_llm.ainvoke = AsyncMock(return_value=mock_llm_response)
 
                 # Mock cache methods
-                with patch.object(primer_service, '_get_cached_primer', return_value=None):
+                with patch.object(primer_service, '_get_cached_primer', return_value=None) as mock_cached:
                     with patch.object(primer_service, '_cache_primer'):
                         result = await primer_service.generate_personalized_primer("user123", 1, force_refresh=True)
 
-                        # Should have called LLM (not used cache)
+                        # Should have called the LLM, not used the cache
                         assert result["from_cache"] is False
+                        mock_llm.ainvoke.assert_awaited_once()
+                        mock_cached.assert_not_called()
+                        assert result["personalized_bullets"] == ["New bullet 1", "New bullet 2"]
 
 
 if __name__ == "__main__":
