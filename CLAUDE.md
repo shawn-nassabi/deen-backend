@@ -57,6 +57,10 @@ python scripts/translate_references.py   # full corpus x all 6 languages (only a
 python scripts/translate_lessons.py --dry-run --limit 5   # preview per-entity-type/per-language counts from Postgres; no claude CLI calls, no writes
 python scripts/translate_lessons.py --entity-type lesson_content --languages urdu --limit 5   # small live sample
 python scripts/translate_lessons.py   # full corpus x all 5 entity types x all 6 languages (only after sampling looks correct)
+python scripts/translate_lessons.py --audit [--languages ...] [--entity-type ...] [--output audit.csv]   # read-only: re-run the write-time validators (refusal, answered/truncated questions, length ratio, extra paragraphs, added markdown) over stored rows
+python scripts/translate_lessons.py --audit --apply-cleanup    # rewrite rows whose only problem is added markdown (# / **...** / extra lines); prints + confirms first
+python scripts/translate_lessons.py --audit --delete-invalid   # delete invalid rows so a re-run regenerates them; prints + confirms first (--yes skips the prompt)
+# Every translation is validated before upsert; invalid output is retried (MAX_TRANSLATION_ATTEMPTS) then skipped + logged, never stored.
 # Note: run `alembic upgrade head` once (creates the lesson_translations table) before this script's writes will succeed.
 # Qur'an-preservation relies solely on the hardened system prompt (no reliable per-row Quran marker exists in lesson_content -- see db/models/lesson_translations.py docstring). Sample-review translated content_body/explanation fields for embedded Qur'anic verses before enabling any language in production, per dee63-translation-review-workflow.
 
