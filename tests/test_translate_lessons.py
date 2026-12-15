@@ -443,7 +443,8 @@ def test_strip_added_title_markdown_keeps_bodies_and_source_bold() -> None:
     assert strip_added_title_markdown(
         field="title", source="**Already bold**", translated="**Déjà gras**"
     ) == "**Déjà gras**"
-    assert strip_added_title_markdown(field="title", source="A", translated="Mid **b** c") == "Mid **b** c"
+    # Plain-text fields: inline emphasis the source lacks is now removed too.
+    assert strip_added_title_markdown(field="title", source="A", translated="Mid **b** c") == "Mid b c"
 
 
 def test_strip_added_title_markdown_heading_and_runaway_paragraph() -> None:
@@ -642,13 +643,94 @@ class TestStripAddedMarkdown:
     def test_prompt_heading_removed(self):
         assert strip_added_markdown(field="prompt", source="Why?", translated="# لماذا؟") == "لماذا؟"
 
-    def test_internal_bold_spans_kept(self):
-        out = "**a** et **b**"
-        assert strip_added_markdown(field="choice_text", source="a and b", translated=out) == out
+    def test_internal_bold_spans_removed_when_source_has_none(self):
+        assert strip_added_markdown(
+            field="choice_text", source="a and b", translated="**a** et **b**"
+        ) == "a et b"
 
-    def test_source_bold_kept_and_bodies_untouched(self):
+    def test_source_bold_kept(self):
         assert strip_added_markdown(field="choice_text", source="**x**", translated="**y**") == "**y**"
-        assert strip_added_markdown(field="summary", source="x", translated="**y**") == "**y**"
+
+    def test_summary_is_plain_text(self):
+        assert strip_added_markdown(field="summary", source="x", translated="**y**") == "y"
+
+
+class TestStripAddedInlineEmphasis:
+    FARSI_SRC = (
+        "An introduction to the foundational beliefs of Islam — tawhid, adl, nubuwwah, "
+        "imamah and maad — and why they matter."
+    )
+    FARSI_OUT = (
+        "مقدمه‌ای بر باورهای بنیادین اسلام — *tawhid*، *adl*، *nubuwwah*، *imamah* و "
+        "*maad* — و اهمیت آن‌ها."
+    )
+
+    def test_farsi_tree_summary_example(self):
+        assert strip_added_markdown(
+            field="summary", source=self.FARSI_SRC, translated=self.FARSI_OUT
+        ) == (
+            "مقدمه‌ای بر باورهای بنیادین اسلام — tawhid، adl، nubuwwah، imamah و "
+            "maad — و اهمیت آن‌ها."
+        )
+
+    def test_source_has_emphasis_translation_kept(self):
+        src = "The principle of *'adl* (justice) is central."
+        out = "مبدأ *'adl* (العدل) أساسي."
+        assert strip_added_markdown(field="prompt", source=src, translated=out) == out
+
+    def test_bold_mid_sentence(self):
+        assert strip_added_markdown(
+            field="choice_text",
+            source="Allah is One and has no partner",
+            translated="Allah est **Unique** et n'a pas d'associé",
+        ) == "Allah est Unique et n'a pas d'associé"
+
+    def test_mixed_rtl_punctuation_and_arabic_script_terms(self):
+        out = "اصول دین: *توحید*، *عدل*، __نبوت__؛ _امامت_ و **معاد**؟"
+        assert strip_added_markdown(
+            field="prompt", source="Principles: tawhid, adl, nubuwwah; imamah and maad?",
+            translated=out,
+        ) == "اصول دین: توحید، عدل، نبوت؛ امامت و معاد؟"
+
+    def test_arabic_proclitic_before_emphasis(self):
+        assert strip_added_markdown(
+            field="summary", source="divine justice and prophethood",
+            translated="العدل الإلهي و*النبوة*.",
+        ) == "العدل الإلهي والنبوة."
+        # A proclitic-looking letter inside a word is not a word start.
+        out = "قبل*نص*"
+        assert strip_added_markdown(field="summary", source="x", translated=out) == out
+
+    def test_transliteration_apostrophe_kept(self):
+        assert strip_added_markdown(
+            field="title", source="'Adl: Divine Justice", translated="*'Adl* : la justice divine"
+        ) == "'Adl : la justice divine"
+        assert strip_added_markdown(
+            field="title", source="'Adl and Imamah", translated="'Adl et l'Imamat"
+        ) == "'Adl et l'Imamat"
+
+    def test_footnote_and_lone_asterisks_untouched(self):
+        for out in (
+            "Allah* est Un",
+            "* note de bas de page",
+            "2 * 3 * 4",
+            "a*b*c",
+            "Allah* et Muhammad*",
+            "الله* واحد",
+        ):
+            assert strip_added_markdown(field="choice_text", source="x y z", translated=out) == out
+
+    def test_underscores_only_at_word_boundaries(self):
+        for out in ("snake_case_name", "file_name_here", "_ leading", "a _ b _ c"):
+            assert strip_added_markdown(field="choice_text", source="x y z", translated=out) == out
+        assert strip_added_markdown(
+            field="choice_text", source="x y z", translated="le mot _tawhid_ ici"
+        ) == "le mot tawhid ici"
+
+    def test_content_body_and_explanation_untouched(self):
+        body = "## Tawhid\n\nThe **oneness** of *Allah* and _adl_."
+        assert strip_added_markdown(field="content_body", source="Tawhid", translated=body) == body
+        assert strip_added_markdown(field="explanation", source="x", translated="*y*") == "*y*"
 
     def test_title_alias_still_exported(self):
         from scripts.translate_lessons import strip_added_title_markdown
@@ -751,6 +833,7 @@ def _audit_fixture():
         ("quiz_question", 122, "prompt"): Q122,
         ("quiz_question", 124, "prompt"): Q121,
         ("quiz_choice", 7, "choice_text"): "Composite beings are perceptible by the senses",
+        ("hikmah_tree", 7, "summary"): TestStripAddedInlineEmphasis.FARSI_SRC,
     }
     translations = [
         _tr("quiz_question", 121, "prompt", "arabic", Q121_AR_ANSWER),
@@ -758,6 +841,7 @@ def _audit_fixture():
         _tr("quiz_question", 124, "prompt", "arabic", Q124_AR_REFUSAL),
         _tr("quiz_choice", 7, "choice_text", "arabic", "**الموجودات المركّبة مُدركة بالحواس**"),
         _tr("quiz_choice", 999, "choice_text", "arabic", "orphan -- source gone"),
+        _tr("hikmah_tree", 7, "summary", "farsi", TestStripAddedInlineEmphasis.FARSI_OUT),
     ]
     return sources, translations
 
@@ -775,25 +859,31 @@ class TestAudit:
 
     def test_findings(self):
         findings = {(f["entity_type"], f["entity_id"]): f for f in self._run()}
-        assert set(findings) == {("quiz_question", 121), ("quiz_question", 124), ("quiz_choice", 7)}
+        assert set(findings) == {
+            ("quiz_question", 121), ("quiz_question", 124), ("quiz_choice", 7), ("hikmah_tree", 7)
+        }
         assert findings[("quiz_question", 121)]["reason"] == REASON_QUESTION
         assert not findings[("quiz_question", 121)]["fixable"]
         assert REASON_REFUSAL in findings[("quiz_question", 124)]["all_reasons"]
         choice = findings[("quiz_choice", 7)]
         assert choice["fixable"] and choice["reason"] == REASON_ADDED_MARKDOWN
         assert choice["cleaned_text"] == "الموجودات المركّبة مُدركة بالحواس"
+        tree = findings[("hikmah_tree", 7)]
+        assert tree["fixable"] and tree["reason"] == REASON_ADDED_MARKDOWN
+        assert "*" not in tree["cleaned_text"] and "tawhid، adl" in tree["cleaned_text"]
 
     def test_summary_and_csv(self, tmp_path):
         findings = self._run()
         counts = summarize_findings(findings)
         assert counts[("quiz_question", "prompt", "arabic", REASON_QUESTION)] == 2
         assert counts[("quiz_choice", "choice_text", "arabic", REASON_ADDED_MARKDOWN)] == 1
+        assert counts[("hikmah_tree", "summary", "farsi", REASON_ADDED_MARKDOWN)] == 1
         path = tmp_path / "audit.csv"
         write_audit_csv(findings, str(path))
         text = path.read_text(encoding="utf-8")
         assert text.splitlines()[0].startswith("entity_type,entity_id,field,language,reason")
         assert "cleaned_text" not in text.splitlines()[0]
-        assert len(text.strip().splitlines()) == 4
+        assert len(text.strip().splitlines()) == 5
 
     def test_audit_is_read_only(self):
         log: list = []
@@ -820,8 +910,10 @@ class TestAudit:
         findings = self._run()
         log: list = []
         n = apply_markdown_cleanup(findings, session_factory=lambda: _FakeWriteSession(log), assume_yes=True)
-        assert n == 1
-        assert log == [("update", "الموجودات المركّبة مُدركة بالحواس"), "commit"]
+        assert n == 2
+        assert log[0] == ("update", "الموجودات المركّبة مُدركة بالحواس")
+        assert log[1][0] == "update" and "*" not in log[1][1]
+        assert log[2] == "commit"
 
     def test_cli_flags(self):
         args = parse_args(["--audit", "--output", "x.csv", "--languages", "arabic"])

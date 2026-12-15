@@ -49,7 +49,9 @@ Usage:
 Every translation is validated before it is stored (see validate_translation): refusals /
 meta-responses in all 6 languages, verdicts on quiz options, questions that were answered
 instead of translated, script-aware length-ratio bounds, and extra paragraphs on
-single-paragraph fields. Invalid output is retried up to MAX_TRANSLATION_ATTEMPTS times and
+single-paragraph fields. Plain-text fields (titles, summaries, quiz prompts/choices) also
+have any markdown the source lacks -- including inline *emphasis* -- removed before storing
+(strip_added_markdown). Invalid output is retried up to MAX_TRANSLATION_ATTEMPTS times and
 otherwise skipped (logged, row left missing) -- an invalid translation is never stored.
 """
 from __future__ import annotations
@@ -140,7 +142,8 @@ TRANSLATION_SYSTEM_PROMPT = (
     "{language}, still ending with a question mark -- NEVER answer it, explain it, or "
     "replace it with a statement. If the input is a quiz answer option, translate it "
     "as-is -- NEVER say whether it is true or false. NEVER ask for more context. "
-    "Do not add Markdown (headings, bold) that the source does not have.\n\n"
+    "Do not add Markdown (headings, bold, italic/emphasis asterisks or underscores) "
+    "that the source does not have.\n\n"
     "CRITICAL RELIGIOUS-SENSITIVITY RULE: if the source text contains any Qur'anic "
     "verses (Ayat) quoted in Arabic script, you MUST preserve that Qur'anic Arabic "
     "text EXACTLY character-for-character in its original script -- NEVER translate, "
@@ -357,6 +360,44 @@ RATIO_MIN_SOURCE_CHARS = 15
 
 # Plain-text single-unit fields: rendered without markdown, one line/paragraph.
 PLAIN_SINGLE_LINE_FIELDS = frozenset({"title", "prompt", "choice_text"})
+# Every field the mobile app renders as a plain <Text> (no markdown renderer), so any
+# emphasis marker shows up literally: hikmah_tree title/summary (TreeCard, tree header),
+# lesson title (lesson list/header), quiz prompt/choice_text (LessonQuizPage), plus
+# lesson.summary and lesson_content.title, which are plain prose with no markdown in the
+# source. content_body (WebView via showdown) and explanation keep their markdown.
+PLAIN_TEXT_FIELDS = PLAIN_SINGLE_LINE_FIELDS | frozenset({"summary"})
+
+# Inline emphasis the model adds inside plain-text values ("*tawhid*", "**bold**",
+# "_x_", "__x__"). Delimiters must hug non-space text and sit at word boundaries
+# (\w is Unicode-aware, so Arabic/Farsi/Urdu letters count as word chars), which leaves
+# footnote markers ("Allah*"), lone asterisks ("* note"), arithmetic ("2 * 3") and
+# snake_case/identifiers alone.
+# An opening asterisk must start a word -- or follow a one-letter Arabic-script proclitic
+# that itself starts the word (و/ف/ب/ل/ک, e.g. "و*النبوة*"), which Arabic/Farsi/Urdu
+# attach without a space.
+_ASTERISK_OPEN = r"(?:(?<![\w*])|(?<=(?<!\w)[\u0648\u0641\u0628\u0644\u06a9]))"
+_INLINE_EMPHASIS_PATTERNS = (
+    re.compile(_ASTERISK_OPEN + r"\*\*(?=[^\s*])([^\n]+?)(?<=[^\s*])\*\*(?![\w*])"),
+    re.compile(_ASTERISK_OPEN + r"\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![\w*])"),
+    re.compile(r"(?<!\w)__(?=[^\s_])([^\n]+?)(?<=[^\s_])__(?!\w)"),
+    re.compile(r"(?<!\w)_(?=[^\s_])([^_\n]+?)(?<=[^\s_])_(?!\w)"),
+)
+
+
+def _has_inline_emphasis(text: str) -> bool:
+    return any(p.search(text or "") for p in _INLINE_EMPHASIS_PATTERNS)
+
+
+def strip_added_inline_emphasis(*, source: str, translated: str) -> str:
+    """Remove inline emphasis markers from `translated` (keeping the inner text) unless
+    the source itself uses emphasis, in which case the translation mirrors it and is
+    left alone."""
+    if _has_inline_emphasis(source):
+        return translated
+    out = translated
+    for pattern in _INLINE_EMPHASIS_PATTERNS:
+        out = pattern.sub(r"\1", out)
+    return out
 # Fields where an extra paragraph means the model answered/commented rather than
 # translated, when the source is a single paragraph. (Titles are excluded: their
 # known failure is a runaway paragraph after a good title line, which the markdown
@@ -519,29 +560,31 @@ def _invoke_claude(*, model: str, text: str, system_prompt: str) -> str:
 
 
 def strip_added_markdown(*, field: str, source: str, translated: str) -> str:
-    """Plain-text single-unit fields (title, prompt, choice_text) are rendered
-    without markdown. For those the model sometimes adds markdown the source does
-    not have: a ``# `` heading marker, a ``**...**`` bold wrapper, or a whole
-    generated paragraph after a one-line source. Keep only the first non-empty
-    line (for one-line sources), without that added markup. Body fields
-    (content_body, summary, explanation) are markdown and are left untouched."""
-    if field not in PLAIN_SINGLE_LINE_FIELDS:
+    """Plain-text fields (PLAIN_TEXT_FIELDS) are rendered without markdown. For those
+    the model sometimes adds markdown the source does not have: inline emphasis
+    (``*x*``, ``**x**``, ``_x_``, ``__x__``) anywhere in the value, and -- for the
+    single-line fields (title, prompt, choice_text) -- a ``# `` heading marker or a
+    whole generated paragraph after a one-line source. Remove that added markup,
+    keeping the inner text. Markdown body fields (content_body, explanation) are left
+    untouched."""
+    if field not in PLAIN_TEXT_FIELDS:
         return translated
     src = (source or "").strip()
     out = (translated or "").strip()
-    if "\n" not in src:
-        out = next((line.strip() for line in out.splitlines() if line.strip()), out)
-    if out.startswith("#") and not src.startswith("#"):
-        out = out.lstrip("#").strip()
-    if (
-        not src.startswith("**")
-        and out.startswith("**")
-        and out.endswith("**")
-        and len(out) > 4
-        and "**" not in out[2:-2]
-    ):
-        out = out[2:-2].strip()
-    return out
+    if field in PLAIN_SINGLE_LINE_FIELDS:
+        if "\n" not in src:
+            out = next((line.strip() for line in out.splitlines() if line.strip()), out)
+        if out.startswith("#") and not src.startswith("#"):
+            out = out.lstrip("#").strip()
+        if (
+            not src.startswith("**")
+            and out.startswith("**")
+            and out.endswith("**")
+            and len(out) > 4
+            and "**" not in out[2:-2]
+        ):
+            out = out[2:-2].strip()
+    return strip_added_inline_emphasis(source=src, translated=out).strip()
 
 
 # Backwards-compatible name (pre-generalisation, title-only callers).
