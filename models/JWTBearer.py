@@ -54,6 +54,11 @@ class JWTBearer(HTTPBearer):
 
             jwt_token = credentials.credentials
 
+            if jwt_token.count(".") != 2:
+                # Not a JWS compact token (header.payload.signature): reject
+                # instead of crashing the unpack below with a 500.
+                raise HTTPException(status_code=HTTP_403_FORBIDDEN, detail="JWK invalid")
+
             message, signature = jwt_token.rsplit(".", 1)
 
             try:
@@ -67,7 +72,14 @@ class JWTBearer(HTTPBearer):
             except JWTError:
                 raise HTTPException(status_code=HTTP_403_FORBIDDEN, detail="JWK invalid")
 
-            if not self.verify_jwk_token(jwt_credentials):
+            try:
+                verified = self.verify_jwk_token(jwt_credentials)
+            except HTTPException:
+                raise
+            except Exception:
+                # Malformed signature/header bytes (bad base64, wrong key type).
+                raise HTTPException(status_code=HTTP_403_FORBIDDEN, detail="JWK invalid")
+            if not verified:
                 raise HTTPException(status_code=HTTP_403_FORBIDDEN, detail="JWK invalid")
 
             return jwt_credentials
