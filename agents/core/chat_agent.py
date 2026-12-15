@@ -141,6 +141,7 @@ class ChatAgent:
         workflow.add_node("fiqh_classification", self._fiqh_classification_node)
         workflow.add_node("agent", self._agent_node)
         workflow.add_node("tools", self._tool_node)
+        workflow.add_node("fallback_retrieval", self._fallback_retrieval_node)
         workflow.add_node("generate_response", self._generate_response_node)
         workflow.add_node("check_early_exit", self._check_early_exit_node)
         workflow.add_node("fiqh_subgraph", self._call_fiqh_subgraph_node)
@@ -162,11 +163,20 @@ class ChatAgent:
             {
                 "continue": "tools",
                 "generate": "generate_response",
+                "fallback_retrieval": "fallback_retrieval",
                 "exit": "check_early_exit",
                 "end": END,
             },
         )
         workflow.add_edge("tools", "agent")
+        workflow.add_conditional_edges(
+            "fallback_retrieval",
+            self._route_after_fallback_retrieval,
+            {
+                "generate": "generate_response",
+                "end": END,
+            },
+        )
         workflow.add_edge("generate_response", END)
         workflow.add_edge("check_early_exit", END)
         workflow.add_edge("fiqh_subgraph", "generate_fiqh_response")
@@ -451,15 +461,110 @@ class ChatAgent:
             payload["error"] = result_data["error"]
         message.content = json.dumps(payload, ensure_ascii=False)
 
+    async def _fallback_retrieval_node(self, state: ChatState) -> ChatState:
+        """Deterministic grounding when the planner ends without retrieving.
+
+        The planner sometimes judges a follow-up ("summarize that", "say it
+        more simply") needs no tools and stops on iteration 1 with no
+        tool_calls and no evidence, which used to end the turn with the
+        canned "couldn't retrieve" fallback. Here we resolve the follow-up
+        against chat history (enhance_query_tool, same tool the planner
+        would call) and run the default Shia retrieval, so generation —
+        which already sees chat history — answers from history plus
+        grounded sources.
+
+        Token-cost DEE-60 invariants: nothing is appended to
+        state["messages"] (the planner loop has ended; the cached prefix and
+        append-only history are untouched) and full documents go only into
+        state["retrieved_docs"] via _record_retrieval_result.
+        """
+        logger.info(
+            "Planner ended without retrieval; running fallback retrieval",
+            extra={"correlation_id": correlation_id_ctx.get()},
+        )
+        if not state.get("query_enhanced"):
+            try:
+                result = self._parse_tool_payload(
+                    await enhance_query_tool.ainvoke({
+                        "query": state["working_query"],
+                        "session_id": state["runtime_session_id"],
+                    })
+                )
+                enhanced_query = result.get("enhanced_query") or state["working_query"]
+                if not result.get("error"):
+                    state["enhanced_query"] = enhanced_query
+                    state["query_enhanced"] = True
+                state["working_query"] = enhanced_query
+            except Exception as exc:
+                # Enhancement is best-effort: retrieve with the working query.
+                logger.error("Fallback enhancement error", exc_info=True, extra={"correlation_id": correlation_id_ctx.get(), "error": str(exc)})
+
+        retrieval_config = self._get_retrieval_config(state)
+        num_documents = _clamp_doc_count(
+            retrieval_config.get("shia_doc_count", self.config.retrieval.shia_doc_count), 1, 10
+        )
+        try:
+            result_data = self._parse_tool_payload(
+                await retrieve_shia_documents_tool.ainvoke({
+                    "query": state["working_query"],
+                    "num_documents": num_documents,
+                })
+            )
+        except Exception as exc:
+            logger.error("Fallback retrieval error", exc_info=True, extra={"correlation_id": correlation_id_ctx.get(), "error": str(exc)})
+            result_data = {
+                "documents": [],
+                "count": 0,
+                "source": "shia",
+                "query_used": state["working_query"],
+                "error": str(exc),
+            }
+        self._record_retrieval_result(state, result_data, "retrieve_shia_documents_tool")
+        if self._has_any_documents(state):
+            state["ready_to_answer"] = True
+        return state
+
+    def _route_after_fallback_retrieval(self, state: ChatState) -> Literal["generate", "end"]:
+        # Streaming: the pipeline streams generation itself from final state
+        # (same as the planner's "evidence sufficient" route). No docs: end and
+        # let the callers' existing no-evidence handling report it.
+        if self._has_any_documents(state) and not state.get("streaming_mode"):
+            return "generate"
+        return "end"
+
+    @staticmethod
+    async def _aload_generation_history(session_id: str):
+        """Chat history for the non-streaming generator, budgeted exactly as
+        the streaming path does (core/pipeline_langgraph.py), so follow-ups
+        such as "summarize that" can be answered on both paths."""
+        try:
+            from core.history_budget import GENERATION_BUDGET, budget_messages
+            from core.memory import amake_history
+            from services.summary_service import prepend_summary_if_truncated
+
+            full_history = await amake_history(session_id).aget_messages()
+            return await prepend_summary_if_truncated(
+                session_id,
+                full_history,
+                budget_messages(full_history, *GENERATION_BUDGET),
+            )
+        except Exception as exc:
+            logger.error("Failed to load generation history", exc_info=True, extra={"correlation_id": correlation_id_ctx.get(), "error": str(exc)})
+            return []
+
     async def _generate_response_node(self, state: ChatState) -> ChatState:
         logger.debug("Generating final response", extra={"correlation_id": correlation_id_ctx.get()})
 
         all_docs = state["retrieved_docs"] + state.get("quran_docs", [])
         references = utils.compact_format_references(all_docs)
+        chat_history = await self._aload_generation_history(
+            state.get("runtime_session_id") or state["session_id"]
+        )
         generation_messages = prompt_templates.generator_messages(
             query=state["user_query"],
             references=references,
             target_language=state["target_language"],
+            chat_history=chat_history,
         )
 
         try:
@@ -687,7 +792,9 @@ class ChatAgent:
                 "response_generated": True,
             }
 
-    def _should_continue(self, state: ChatState) -> Literal["continue", "generate", "exit", "end"]:
+    def _should_continue(
+        self, state: ChatState
+    ) -> Literal["continue", "generate", "fallback_retrieval", "exit", "end"]:
         if state.get("is_non_islamic") or state.get("is_fiqh") or state.get("is_casual"):
             logger.debug("Routing: early exit", extra={"correlation_id": correlation_id_ctx.get()})
             return "exit"
@@ -718,6 +825,13 @@ class ChatAgent:
                 return "end"
             logger.debug("Routing: stopped after retrieval, generating response", extra={"correlation_id": correlation_id_ctx.get()})
             return "generate"
+
+        if not state.get("retrieval_attempts"):
+            # The planner stopped without retrieving anything (typically a
+            # follow-up like "summarize that"). Never answer ungrounded and
+            # never end on the canned fallback: retrieve deterministically.
+            logger.debug("Routing: planner skipped retrieval, fallback retrieval", extra={"correlation_id": correlation_id_ctx.get()})
+            return "fallback_retrieval"
 
         logger.debug("Routing: no evidence, ending", extra={"correlation_id": correlation_id_ctx.get()})
         return "end"

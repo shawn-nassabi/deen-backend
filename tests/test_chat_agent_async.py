@@ -104,6 +104,7 @@ async def test_every_node_is_async():
         "_fiqh_classification_node",
         "_agent_node",
         "_tool_node",
+        "_fallback_retrieval_node",
         "_generate_response_node",
         "_check_early_exit_node",
         "_call_fiqh_subgraph_node",
