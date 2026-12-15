@@ -168,7 +168,7 @@ def harness():
         db.use("apply_translations")
         time.sleep(0.3)  # sync route keeps its connection for a while
 
-    def fake_cached(self: PrimerService, user_id: str, lesson_id: int) -> Optional[dict]:
+    def fake_cached(self: PrimerService, user_id: str, lesson_id: int, language: str = "english") -> Optional[dict]:
         self.db.use("_get_cached_primer")
         return None
 

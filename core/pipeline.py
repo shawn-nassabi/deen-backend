@@ -114,8 +114,9 @@ async def references_pipeline(user_query: str, sect: str, limit: int = REFERENCE
     return results
 
 
-async def hikmah_elaboration_pipeline_streaming(selected_text: str, context_text: str, hikmah_tree_name: str, lesson_name: str, lesson_summary: str, user_id: str = None):
-    """Async hikmah elaboration streaming pipeline (DEE-44)."""
+async def hikmah_elaboration_pipeline_streaming(selected_text: str, context_text: str, hikmah_tree_name: str, lesson_name: str, lesson_summary: str, user_id: str = None, language: str = "english"):
+    """Async hikmah elaboration streaming pipeline (DEE-44). `language` is the
+    app display language the answer is written in (DEE-63)."""
     relevant_shia_docs = await retriever.aretrieve_shia_documents(context_text, 4)
 
     response_generator = stream_generator.agenerate_elaboration_response_stream(
@@ -126,6 +127,7 @@ async def hikmah_elaboration_pipeline_streaming(selected_text: str, context_text
         lesson_summary,
         relevant_shia_docs,
         user_id=user_id,
+        language=language,
     )
 
     return StreamingResponse(response_generator, media_type="text/event-stream")

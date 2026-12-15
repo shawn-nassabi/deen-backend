@@ -13,7 +13,8 @@ import time
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from core.chat_models import get_enhancer_model
+from core.chat_models import get_enhancer_model, get_multilingual_small_model
+from core.languages import DEFAULT_LANGUAGE, is_default_language
 from core.llm_response import StreamTextCollector, extract_text, is_refusal
 from core.config import NOTE_FILTER_THRESHOLD, SIGNAL_QUALITY_THRESHOLD
 from core.prompt_templates import primer_generation_messages
@@ -34,6 +35,19 @@ logger = logging.getLogger(__name__)
 
 # load model here if needed globally
 primers_model = get_enhancer_model()
+# DEE-63: non-English primers (same SMALL_LLM, larger max_tokens -- non-Latin
+# scripts need several times the tokens). Built lazily; English never touches it.
+_multilingual_primers_model = None
+
+
+def _get_primers_model(language: str):
+    """English keeps the original `primers_model` (unchanged request)."""
+    global _multilingual_primers_model
+    if is_default_language(language):
+        return primers_model
+    if _multilingual_primers_model is None:
+        _multilingual_primers_model = get_multilingual_small_model()
+    return _multilingual_primers_model
 
 class PrimerService:
     """
@@ -77,10 +91,14 @@ class PrimerService:
         user_id: str,
         lesson_id: int,
         force_refresh: bool = False,
-        filter: bool = False
+        filter: bool = False,
+        language: str = DEFAULT_LANGUAGE,
     ):
         """
         Stream personalized primer generation with real-time updates.
+
+        `language` (DEE-63): bullets are generated in this app language and
+        cached per (user, lesson, language).
 
         Yields events:
             {"type": "status", "message": str}
@@ -95,7 +113,7 @@ class PrimerService:
                 yield {"type": "status", "message": "Checking cache..."}
 
                 cached_result = await run_in_threadpool(
-                    self._get_cached_primer, user_id, lesson_id
+                    self._get_cached_primer, user_id, lesson_id, language
                 )
 
                 if cached_result:
@@ -125,7 +143,7 @@ class PrimerService:
             # Generate new primer with streaming
             yield {"type": "status", "message": "Generating personalized primer..."}
 
-            async for event in self._stream_new_primer(user_id, lesson_id, filter):
+            async for event in self._stream_new_primer(user_id, lesson_id, filter, language=language):
                 yield event
 
             total_duration = time.perf_counter() - start_time
@@ -141,7 +159,13 @@ class PrimerService:
                 "personalized_available": False
             }
 
-    async def _stream_new_primer(self, user_id: str, lesson_id: int, filter: bool = False):
+    async def _stream_new_primer(
+        self,
+        user_id: str,
+        lesson_id: int,
+        filter: bool = False,
+        language: str = DEFAULT_LANGUAGE,
+    ):
         """Generate and stream a new personalized primer"""
         from db.crud.lessons import lesson_crud
 
@@ -194,7 +218,7 @@ class PrimerService:
 
         generated_bullets = []
 
-        async for chunk_event in self._stream_bullets_with_llm(lesson, user_signals):
+        async for chunk_event in self._stream_bullets_with_llm(lesson, user_signals, language=language):
             event_type = chunk_event.get("type")
 
             if event_type == "llm_chunk":
@@ -233,7 +257,8 @@ class PrimerService:
             lesson_id=lesson_id,
             lesson=lesson,
             bullets=generated_bullets,
-            user_signals=user_signals
+            user_signals=user_signals,
+            language=language,
         )
         cache_duration = time.perf_counter() - cache_start
         logger.info(f"[CACHE] {cache_duration:.3f}s")
@@ -253,10 +278,14 @@ class PrimerService:
         user_id: str,
         lesson_id: int,
         force_refresh: bool = False,
-        filter: bool = False
+        filter: bool = False,
+        language: str = DEFAULT_LANGUAGE,
     ) -> Dict[str, Any]:
         """
         Main entry point for primer generation.
+
+        `language` (DEE-63): bullets are generated in this app language and
+        cached per (user, lesson, language).
 
         Returns:
             {
@@ -273,7 +302,7 @@ class PrimerService:
             # Check cache first (unless force_refresh)
             if not force_refresh:
                 cached_result = await run_in_threadpool(
-                    self._get_cached_primer, user_id, lesson_id
+                    self._get_cached_primer, user_id, lesson_id, language
                 )
 
                 if cached_result:
@@ -282,7 +311,7 @@ class PrimerService:
                     return cached_result
 
             # Generate new primer
-            result = await self._generate_new_primer(user_id, lesson_id, filter)
+            result = await self._generate_new_primer(user_id, lesson_id, filter, language=language)
 
             total_duration = time.perf_counter() - start_time
             logger.info(f"⏱️ [TOTAL] {total_duration:.3f}s")
@@ -296,14 +325,15 @@ class PrimerService:
     def _get_cached_primer(
         self,
         user_id: str,
-        lesson_id: int
+        lesson_id: int,
+        language: str = DEFAULT_LANGUAGE,
     ) -> Optional[Dict[str, Any]]:
-        """Check if a fresh cached primer exists"""
+        """Check if a fresh cached primer exists in `language`"""
         from db.crud.lessons import lesson_crud
 
-        # Get cached primer
-        primer = personalized_primer_crud.get_by_user_and_lesson(
-            self.db, user_id, lesson_id
+        # Get cached primer (keyed by language too -- DEE-63)
+        primer = personalized_primer_crud.get_by_user_lesson_language(
+            self.db, user_id, lesson_id, language
         )
 
         if not primer:
@@ -332,7 +362,8 @@ class PrimerService:
         self,
         user_id: str,
         lesson_id: int,
-        filter: bool = False
+        filter: bool = False,
+        language: str = DEFAULT_LANGUAGE,
     ) -> Dict[str, Any]:
         """Generate a new personalized primer"""
         from db.crud.lessons import lesson_crud
@@ -368,7 +399,8 @@ class PrimerService:
         llm_start = time.perf_counter()
         personalized_bullets = await self._generate_bullets_with_llm(
             lesson=lesson,
-            user_signals=user_signals
+            user_signals=user_signals,
+            language=language,
         )
         llm_duration = time.perf_counter() - llm_start
         logger.info(f"[LLM] {llm_duration:.3f}s")
@@ -385,7 +417,8 @@ class PrimerService:
             lesson_id=lesson_id,
             lesson=lesson,
             bullets=personalized_bullets,
-            user_signals=user_signals
+            user_signals=user_signals,
+            language=language,
         )
         cache_duration = time.perf_counter() - cache_start
         logger.info(f"[CACHE] {cache_duration:.3f}s")
@@ -747,9 +780,10 @@ class PrimerService:
     async def _generate_bullets_with_llm(
         self,
         lesson: Any,
-        user_signals: Dict[str, Any]
+        user_signals: Dict[str, Any],
+        language: str = DEFAULT_LANGUAGE,
     ) -> List[str]:
-        """Call LLM to generate personalized bullets"""
+        """Call LLM to generate personalized bullets (in `language`, DEE-63)"""
 
         # Format baseline bullets
         baseline_bullets = "\n".join([
@@ -820,8 +854,9 @@ class PrimerService:
         print("Generating personalized primers with LLM...")
         print("-" * 80)
 
-        # Generate with LLM
-        messages = primer_generation_messages(**prompt_inputs)
+        # Generate with LLM. The language instruction (non-English only) goes in
+        # the human message; the cached system prompt is unchanged.
+        messages = primer_generation_messages(**prompt_inputs, language=language)
         # All DB reads for this generation are done. Release the pooled
         # connection before the long LLM call so concurrent primer requests
         # don't starve the size-2+1 sync pool (same rule as the hikmah quiz
@@ -830,7 +865,7 @@ class PrimerService:
         await self._release_connection()
         # model = get_enhancer_model()
         # response = await model.ainvoke(messages)
-        response = await primers_model.ainvoke(messages)
+        response = await _get_primers_model(language).ainvoke(messages)
         # Parse response. A refusal parses as "" -> no bullets -> the caller's
         # insufficient-bullets fallback (nothing is cached).
         bullets = self._parse_llm_response("" if is_refusal(response) else extract_text(response))
@@ -851,10 +886,11 @@ class PrimerService:
     async def _stream_bullets_with_llm(
         self,
         lesson: Any,
-        user_signals: Dict[str, Any]
+        user_signals: Dict[str, Any],
+        language: str = DEFAULT_LANGUAGE,
     ):
         """
-        Stream LLM generation of personalized bullets in real-time.
+        Stream LLM generation of personalized bullets in real-time (in `language`, DEE-63).
 
         Yields:
             {"type": "llm_chunk", "content": str} - Raw LLM tokens as they arrive
@@ -894,8 +930,9 @@ class PrimerService:
             "user_preference_notes": user_preference_notes,
         }
 
-        # Generate with streaming LLM - stream tokens in real-time
-        messages = primer_generation_messages(**prompt_inputs)
+        # Generate with streaming LLM - stream tokens in real-time. The language
+        # instruction (non-English only) goes in the human message.
+        messages = primer_generation_messages(**prompt_inputs, language=language)
         # All DB reads for this generation are done. Release the pooled
         # connection before the LLM stream (tens of seconds) so concurrent
         # primer streams don't pin the entire size-2+1 sync pool and starve
@@ -910,7 +947,7 @@ class PrimerService:
         llm_start_time = time.perf_counter()
 
         # async for chunk in model.astream(messages):
-        async for chunk in primers_model.astream(messages):
+        async for chunk in _get_primers_model(language).astream(messages):
             # Only text is streamed (thinking / metadata chunks give ""),
             # so llm_chunk content is always a str.
             text = collector.feed(chunk)
@@ -983,9 +1020,10 @@ class PrimerService:
         lesson_id: int,
         lesson: Any,
         bullets: List[str],
-        user_signals: Dict[str, Any]
+        user_signals: Dict[str, Any],
+        language: str = DEFAULT_LANGUAGE,
     ) -> None:
-        """Store generated primer in database"""
+        """Store generated primer in database, keyed by language (DEE-63)"""
         now = datetime.now(timezone.utc)
 
         # Compute inputs hash
@@ -1008,8 +1046,8 @@ class PrimerService:
         ttl_expires_at = calculate_ttl_expiration(now, ttl_days=5)
 
         # Check if primer already exists
-        existing_primer = personalized_primer_crud.get_by_user_and_lesson(
-            self.db, user_id, lesson_id
+        existing_primer = personalized_primer_crud.get_by_user_lesson_language(
+            self.db, user_id, lesson_id, language
         )
 
         if existing_primer:
@@ -1029,6 +1067,7 @@ class PrimerService:
             primer_create = PersonalizedPrimerCreate(
                 user_id=user_id,
                 lesson_id=lesson_id,
+                language=language,
                 personalized_bullets=bullets,
                 generated_at=now,
                 inputs_hash=inputs_hash,

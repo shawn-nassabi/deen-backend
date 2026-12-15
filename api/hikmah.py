@@ -49,7 +49,8 @@ async def chat_pipeline_stream_ep(
         "hikmah_tree_name": "Hikam of Imam Ali",
         "lesson_name": "Justice and Fairness",
         "lesson_summary": "A brief summary of the lesson",
-        "user_id": "user123"  // Optional: For memory agent to take notes
+        "user_id": "user123",  // Optional: For memory agent to take notes
+        "language": "arabic"   // Optional (DEE-63): answer language, default "english"
       }
     """
 
@@ -69,6 +70,7 @@ async def chat_pipeline_stream_ep(
                 "lesson_summary_preview": (request.lesson_summary or "")[:120],
                 "hikmah_tree_name": request.hikmah_tree_name,
                 "lesson_name": request.lesson_name,
+                "language": request.language,
             },
         )
         # Returns a StreamingResponse from the now-async pipeline (DEE-44)
@@ -78,7 +80,8 @@ async def chat_pipeline_stream_ep(
             hikmah_tree_name=request.hikmah_tree_name,
             lesson_name=request.lesson_name,
             lesson_summary=request.lesson_summary,
-            user_id=request.user_id  # Pass user_id to pipeline for memory integration
+            user_id=request.user_id,  # Pass user_id to pipeline for memory integration
+            language=request.language,
         )
     except Exception as e:
         logger.error(

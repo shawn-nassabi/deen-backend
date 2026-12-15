@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -6,10 +6,13 @@ import anyio
 import asyncio
 import logging
 import json
+from typing import Annotated
 
 from db.session import SessionLocal, get_db
 from db.crud.lessons import lesson_crud
 from services.primer_service import PrimerService
+from services.primer_translation_service import get_localized_baseline_primer
+from core.languages import DEFAULT_LANGUAGE, AppLanguage
 from core.auth import auth
 from core.context import correlation_id as correlation_id_ctx
 from core.sentry import bind_sentry_scope
@@ -42,6 +45,17 @@ def get_baseline_primer(
     lesson_id: int,
     credentials: JWTAuthorizationCredentials = Depends(auth),
     db: Session = Depends(get_db),
+    # Annotated form so AppLanguage's validator runs (a `= Query(...)` default
+    # skips it): case-insensitive, unknown value -> 422.
+    language: Annotated[
+        AppLanguage,
+        Query(
+            description="App display language (english, arabic, farsi, urdu, german, "
+            "'bahasa melayu', french; case-insensitive). Defaults to English. Other "
+            "languages get a cached machine translation of the English primer, or the "
+            "English primer if translation is unavailable.",
+        ),
+    ] = DEFAULT_LANGUAGE,
 ):
     """
     Get baseline primer for a lesson.
@@ -64,16 +78,33 @@ def get_baseline_primer(
             )
             raise HTTPException(status_code=404, detail="Lesson not found")
 
+        # Read everything off the row first: on a translation cache miss the
+        # service closes the session (releasing the pooled connection) before
+        # its LLM call.
+        lesson_row_id = lesson.id
+        updated_at = lesson.baseline_primer_updated_at
+        baseline_bullets = lesson.baseline_primer_bullets or []
+        glossary = lesson.baseline_primer_glossary or {}
+        if language != DEFAULT_LANGUAGE:
+            # Never raises: falls back to the English values on any failure.
+            baseline_bullets, glossary = get_localized_baseline_primer(
+                db,
+                lesson_id=lesson_row_id,
+                bullets=baseline_bullets,
+                glossary=glossary,
+                language=language,
+            )
+
         logger.info(
             "Baseline primer fetched successfully",
-            extra={"correlation_id": corr_id, "lesson_id": lesson_id},
+            extra={"correlation_id": corr_id, "lesson_id": lesson_id, "language": language},
         )
 
         return BaselinePrimerResponse(
-            lesson_id=lesson.id,
-            baseline_bullets=lesson.baseline_primer_bullets or [],
-            glossary=lesson.baseline_primer_glossary or {},
-            updated_at=lesson.baseline_primer_updated_at
+            lesson_id=lesson_row_id,
+            baseline_bullets=baseline_bullets,
+            glossary=glossary,
+            updated_at=updated_at
         )
 
     except HTTPException:
@@ -101,6 +132,7 @@ async def get_personalized_primer(
     - lesson_id: Lesson to generate primer for
     - force_refresh: Optional, bypass cache and regenerate
     - filter: Optional, if True use embeddings-based filtering, if False use all notes (default: False)
+    - language: Optional app display language (default "english"); bullets are generated in it
 
     Returns:
     - personalized_bullets: List of 2-3 personalized prerequisite explanations
@@ -121,6 +153,7 @@ async def get_personalized_primer(
                 "lesson_id": request.lesson_id,
                 "force_refresh": request.force_refresh,
                 "filter": request.filter,
+                "language": request.language,
                 "endpoint": "/primers/personalized",
             },
         )
@@ -139,7 +172,8 @@ async def get_personalized_primer(
             user_id=request.user_id,
             lesson_id=request.lesson_id,
             force_refresh=request.force_refresh,
-            filter=request.filter
+            filter=request.filter,
+            language=request.language,
         )
 
         logger.info(
@@ -193,6 +227,7 @@ async def stream_personalized_primer(
     - lesson_id: Lesson to generate primer for
     - force_refresh: Optional, bypass cache and regenerate
     - filter: Optional, if True use embeddings-based filtering, if False use all notes (default: False)
+    - language: Optional app display language (default "english"); bullets are generated in it
 
     This endpoint returns Server-Sent Events (SSE) with the following event types:
     - status: Status updates (checking cache, generating, etc.)
@@ -237,6 +272,7 @@ async def stream_personalized_primer(
                     "lesson_id": request.lesson_id,
                     "force_refresh": request.force_refresh,
                     "filter": request.filter,
+                    "language": request.language,
                     "endpoint": "/primers/personalized/stream",
                 },
             )
@@ -262,7 +298,8 @@ async def stream_personalized_primer(
                 user_id=request.user_id,
                 lesson_id=request.lesson_id,
                 force_refresh=request.force_refresh,
-                filter=request.filter
+                filter=request.filter,
+                language=request.language,
             ):
                 event_type = event.get("type", "status")
                 event_data = {k: v for k, v in event.items() if k != "type"}

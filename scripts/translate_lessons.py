@@ -69,6 +69,7 @@ from typing import Iterator, Optional
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
+from core.languages import TRANSLATION_LANGUAGES
 from core.logging_config import setup_logging
 from core.utils import source_text_hash
 from db.models.hikmah_trees import HikmahTree
@@ -86,7 +87,8 @@ logger = logging.getLogger(__name__)
 # Constants
 # ------------------------------------------------------------------ #
 
-SUPPORTED_LANGUAGES = ["arabic", "farsi", "urdu", "german", "bahasa melayu", "french"]
+# Canonical list lives in core/languages.py (shared with the API language validation).
+SUPPORTED_LANGUAGES = list(TRANSLATION_LANGUAGES)
 
 # The LOCKED translatable-surfaces table (DEE-69 CONTEXT.md decision 2).
 ENTITY_FIELD_MAP = {
