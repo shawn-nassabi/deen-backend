@@ -14,7 +14,8 @@ from typing import Literal
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel
 from core import chat_models
-from core.chat_models import make_cached_system_message
+from core.chat_models import bind_json_schema, make_cached_system_message
+from core.llm_response import LLMRefusalError, parse_structured
 from core.resilience import anthropic_retry
 
 logger = logging.getLogger(__name__)
@@ -77,6 +78,20 @@ def _insufficient_fallback(query: str) -> SEAResult:
     )
 
 
+def _parse_sea(response, query: str) -> SEAResult:
+    """Validate the JSON-schema response; INSUFFICIENT fallback on any problem."""
+    try:
+        return parse_structured(response, SEAResult)
+    except LLMRefusalError:
+        logger.warning("[FIQH_SEA] model refused assessment, returning INSUFFICIENT fallback")
+    except Exception as exc:
+        logger.warning(
+            "[FIQH_SEA] invalid assessment output, returning INSUFFICIENT fallback (%s)",
+            type(exc).__name__,
+        )
+    return _insufficient_fallback(query)
+
+
 def assess_evidence(query: str, docs: list[dict]) -> SEAResult:
     """
     Sync variant kept for legacy callers. Prefer `aassess_evidence` from
@@ -87,9 +102,8 @@ def assess_evidence(query: str, docs: list[dict]) -> SEAResult:
     Never raises — returns INSUFFICIENT fallback on any error.
     """
     try:
-        model = chat_models.get_sea_model()
-        structured_model = model.with_structured_output(SEAResult)
-        return structured_model.invoke(
+        model = bind_json_schema(chat_models.get_sea_model(), SEAResult)
+        response = model.invoke(
             _build_messages(
                 query=query,
                 evidence=_format_evidence(docs),
@@ -98,32 +112,37 @@ def assess_evidence(query: str, docs: list[dict]) -> SEAResult:
     except Exception as e:
         logger.warning("[FIQH_SEA] assess_evidence error, returning INSUFFICIENT fallback: %s", e)
         return _insufficient_fallback(query)
+    from core.token_telemetry import record_llm_usage
+
+    record_llm_usage("fiqh_sea", response)
+    return _parse_sea(response, query)
 
 
 @anthropic_retry
-async def _aassess_evidence_call(query: str, docs: list[dict]) -> SEAResult:
-    from core.token_telemetry import UsageCallbackHandler
-
-    model = chat_models.get_sea_model()
-    structured_model = model.with_structured_output(SEAResult)
-    # with_structured_output returns the parsed object (no response_metadata),
-    # so usage is captured via callback from the underlying generation.
-    return await structured_model.ainvoke(
+async def _aassess_evidence_call(query: str, docs: list[dict]):
+    # JSON-schema structured output (output_config.format) instead of
+    # with_structured_output, which forces tool_choice (a 400 on Sonnet 5.5).
+    # The raw AIMessage comes back, so usage is read from response_metadata.
+    model = bind_json_schema(chat_models.get_sea_model(), SEAResult)
+    return await model.ainvoke(
         _build_messages(
             query=query,
             evidence=_format_evidence(docs),
         ),
-        config={"callbacks": [UsageCallbackHandler("fiqh_sea")]},
     )
 
 
 async def aassess_evidence(query: str, docs: list[dict]) -> SEAResult:
     """Native async variant of `assess_evidence`."""
     try:
-        return await _aassess_evidence_call(query, docs)
+        response = await _aassess_evidence_call(query, docs)
     except Exception:
         logger.error(
             "[FIQH_SEA] aassess_evidence failed after retries, returning INSUFFICIENT fallback",
             exc_info=True,
         )
         return _insufficient_fallback(query)
+    from core.token_telemetry import record_llm_usage
+
+    record_llm_usage("fiqh_sea", response)
+    return _parse_sea(response, query)

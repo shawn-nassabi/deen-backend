@@ -4,6 +4,19 @@ services:
     container_name: deen-backend
     env_file:
       - .env
+    environment:
+      # DEE-34: Redis runs on this box (the `redis` service below), not in the
+      # cloud. `environment` wins over `env_file`, so a REDIS_URL left in .env
+      # (or written by the deploy workflow) is ignored here. To point at an
+      # external Redis instead, set EXTERNAL_REDIS_URL in .env.
+      REDIS_URL: ${EXTERNAL_REDIS_URL:-redis://redis:6379/0}
+      # core/memory.py decides Redis-vs-in-process history ONCE at import. On a
+      # host reboot Docker restarts containers without honouring depends_on,
+      # so let the app wait briefly for Redis instead of latching the fallback.
+      REDIS_STARTUP_WAIT_SECONDS: "15"
+    depends_on:
+      redis:
+        condition: service_healthy
     expose:
       - "8000"
     # Loopback-only publish so the host (deploy workflow health gate, box-local
@@ -12,6 +25,34 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     restart: unless-stopped
+
+  # DEE-34: chat history (TTL'd, rehydrated from Postgres), long-chat summaries
+  # and rate-limit counters. Deliberately a cache: no persistence, no volume,
+  # LRU eviction at the memory cap. Reachable only on the compose network (no
+  # published port), so it needs no password.
+  redis:
+    image: redis:7-alpine
+    container_name: deen-redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - allkeys-lru
+    # The image declares VOLUME /data; a tmpfs there stops every
+    # `docker compose down` from leaving an orphaned anonymous volume behind.
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
 
   caddy:
     image: caddy:2

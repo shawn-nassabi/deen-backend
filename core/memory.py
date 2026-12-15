@@ -1,6 +1,7 @@
 # core/memory.py
 import json
 import logging
+import time
 from typing import Callable, List, Optional, Union
 
 import redis  # legacy sync client — still used by `make_history` callers
@@ -12,7 +13,13 @@ from langchain_community.chat_message_histories import (
 from langchain_core.messages import BaseMessage, message_to_dict, messages_from_dict
 from langchain_core.runnables.history import RunnableWithMessageHistory
 
-from core.config import REDIS_URL, KEY_PREFIX, TTL_SECONDS, MAX_MESSAGES
+from core.config import (
+    KEY_PREFIX,
+    MAX_MESSAGES,
+    REDIS_STARTUP_WAIT_SECONDS,
+    REDIS_URL,
+    TTL_SECONDS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -25,18 +32,38 @@ HistoryT = Union[RedisChatMessageHistory, EphemeralHistory]
 # ---------------------------------------------------------------------------
 
 
-def _redis_ok(url: str) -> bool:
-    try:
-        client = redis.from_url(url)
-        client.ping()
-        logger.info("Redis reachable; memory persistence enabled")
-        return True
-    except Exception:
-        logger.error("Redis not reachable; falling back to ephemeral history", exc_info=True)
-        return False
+_REDIS_PROBE_TIMEOUT_SECONDS = 2.0
+_REDIS_PROBE_RETRY_DELAY_SECONDS = 0.5
 
 
-USE_REDIS = _redis_ok(REDIS_URL)
+def _redis_ok(url: str, wait_seconds: float = 0.0) -> bool:
+    """Ping Redis; with `wait_seconds` > 0, retry until that deadline passes.
+
+    The result is latched in `USE_REDIS` for the life of the process, so a
+    Redis that is merely still starting (same-host container, DEE-34) must not
+    be mistaken for an absent one.
+    """
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            client = redis.from_url(
+                url,
+                socket_connect_timeout=_REDIS_PROBE_TIMEOUT_SECONDS,
+                socket_timeout=_REDIS_PROBE_TIMEOUT_SECONDS,
+            )
+            client.ping()
+            logger.info("Redis reachable; memory persistence enabled")
+            return True
+        except Exception:
+            if time.monotonic() >= deadline:
+                logger.error(
+                    "Redis not reachable; falling back to ephemeral history", exc_info=True
+                )
+                return False
+            time.sleep(_REDIS_PROBE_RETRY_DELAY_SECONDS)
+
+
+USE_REDIS = _redis_ok(REDIS_URL, REDIS_STARTUP_WAIT_SECONDS)
 
 
 # ---------------------------------------------------------------------------

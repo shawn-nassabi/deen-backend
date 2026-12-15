@@ -15,6 +15,7 @@ from langchain_core.messages import HumanMessage
 from core import chat_models
 from core.chat_models import make_cached_system_message
 from core.resilience import anthropic_retry
+from core.llm_response import answer_text
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,7 @@ def filter_evidence(query: str, docs: list[dict]) -> list[dict]:
             query=query,
             evidence=_format_evidence_with_ids(docs),
         ))
-        return _resolve_filter_response(response.content.strip(), docs)
+        return _resolve_filter_response(answer_text(response), docs)
     except Exception as e:
         logger.warning("[FIQH_FILTER] filter_evidence error, returning all docs: %s", e)
         return docs
@@ -111,7 +112,7 @@ async def afilter_evidence(query: str, docs: list[dict]) -> list[dict]:
         from core.token_telemetry import record_llm_usage
 
         record_llm_usage("fiqh_filter", response)
-        return _resolve_filter_response(response.content.strip(), docs)
+        return _resolve_filter_response(answer_text(response), docs)
     except Exception:
         logger.error(
             "[FIQH_FILTER] afilter_evidence failed after retries, returning all docs",

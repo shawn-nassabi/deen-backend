@@ -34,6 +34,10 @@ SPARSE_RESULT_WEIGHT = os.getenv("SPARSE_RESULT_WEIGHT",0.2)
 REFERENCE_FETCH_COUNT = int(os.getenv("REFERENCE_FETCH_COUNT", 10))
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+# How long core/memory.py keeps retrying its import-time Redis ping before
+# latching the in-process fallback. 0 = single attempt (local dev / tests);
+# docker-compose.yml sets it so the app tolerates Redis starting a moment late.
+REDIS_STARTUP_WAIT_SECONDS = float(os.getenv("REDIS_STARTUP_WAIT_SECONDS", "0"))
 KEY_PREFIX = os.getenv("REDIS_KEY_PREFIX", "dev:chat")
 # Redis chat-history TTL. Code default 12000s = 3h20m (the old "30d" note was
 # wrong). NOTE for ops (token-cost DEE-60): the dev .env sets 1440s = 24 MINUTES
@@ -57,8 +61,35 @@ CHAT_RATE_LIMIT_LONG_WINDOW_SECONDS = _require_env_int("CHAT_RATE_LIMIT_LONG_WIN
 CHAT_RATE_LIMIT_LONG_MAX_REQUESTS = _require_env_int("CHAT_RATE_LIMIT_LONG_MAX_REQUESTS")
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
-LARGE_LLM = os.getenv("LARGE_LLM", "claude-sonnet-4-6")
-SMALL_LLM = os.getenv("SMALL_LLM", "claude-haiku-4-5-20251001")
+# DEE-72: Sonnet 5.5 / Haiku 5.5. Either slot rolls back alone by setting it
+# to claude-sonnet-4-6 / claude-haiku-4-5-20251001 (core.chat_models picks the
+# request settings per model). NOTE: a variable set but EMPTY yields "", not
+# the default.
+LARGE_LLM = os.getenv("LARGE_LLM", "claude-sonnet-5-5")
+SMALL_LLM = os.getenv("SMALL_LLM", "claude-haiku-5-5")
+
+# Effort for the 5.5 models (DEE-72), keyed by MODEL rather than by slot
+# because LARGE_LLM and SMALL_LLM may each name either model. Thinking is off
+# on both (Sonnet 5.5: between_tools, Haiku 5.5: disabled), which the API
+# only allows at effort high or below, so "max" is rejected here.
+# Empty / unset = the default. Read by core.chat_models.anthropic_request_kwargs.
+_ALLOWED_5_5_EFFORTS = ("low", "medium", "high")
+
+
+def _effort_setting(env_var: str, default: str) -> str:
+    value = (os.getenv(env_var) or "").strip().lower()
+    if not value:
+        return default
+    if value not in _ALLOWED_5_5_EFFORTS:
+        raise ValueError(
+            f"Invalid {env_var}={value!r}: must be one of {', '.join(_ALLOWED_5_5_EFFORTS)} "
+            "(thinking is off on the 5.5 models, which requires effort high or below)."
+        )
+    return value
+
+
+SONNET_5_5_EFFORT = _effort_setting("SONNET_5_5_EFFORT", "high")
+HAIKU_5_5_EFFORT = _effort_setting("HAIKU_5_5_EFFORT", "medium")
 
 # Database Configuration
 DATABASE_URL = os.getenv("DATABASE_URL")

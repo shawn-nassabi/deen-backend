@@ -50,7 +50,7 @@ class ModelConfig(BaseModel):
     """Configuration for LLM models."""
     
     agent_model: str = Field(
-        default=LARGE_LLM or "claude-sonnet-4-6",
+        default=LARGE_LLM or "claude-sonnet-5-5",
         description="Model to use for the agent (tool calling)"
     )
     
@@ -58,7 +58,11 @@ class ModelConfig(BaseModel):
         default=0.7,
         ge=0.0,
         le=1.0,
-        description="Temperature for response generation"
+        description=(
+            "Temperature for response generation. Ignored by models that reject "
+            "sampling parameters (claude-sonnet-5-5, claude-haiku-5-5) and by "
+            "unrecognised models."
+        )
     )
     
     max_tokens: int = Field(
@@ -70,7 +74,7 @@ class ModelConfig(BaseModel):
     class Config:
         json_schema_extra = {
             "example": {
-                "agent_model": LARGE_LLM or "claude-sonnet-4-6",
+                "agent_model": LARGE_LLM or "claude-sonnet-5-5",
                 "temperature": 0.7,
                 "max_tokens": 4096
             }
@@ -111,7 +115,7 @@ class AgentConfig(BaseModel):
                     "quran_doc_count": 3
                 },
                 "model": {
-                    "agent_model": LARGE_LLM or "claude-sonnet-4-6",
+                    "agent_model": LARGE_LLM or "claude-sonnet-5-5",
                     "temperature": 0.7
                 },
                 "max_iterations": 3
