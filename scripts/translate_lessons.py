@@ -279,6 +279,30 @@ def _invoke_claude(*, model: str, text: str, system_prompt: str) -> str:
     return translated
 
 
+def strip_added_title_markdown(*, field: str, source: str, translated: str) -> str:
+    """Titles are rendered as plain text. For a one-line source title the model
+    sometimes adds markdown the source does not have: a ``# `` heading marker,
+    a ``**...**`` bold wrapper, or even a whole generated paragraph after the
+    title. Keep only the first line, without that markup. Body fields are
+    markdown and are left untouched."""
+    if field != "title":
+        return translated
+    src = (source or "").strip()
+    out = (translated or "").strip()
+    if "\n" not in src:
+        out = next((line.strip() for line in out.splitlines() if line.strip()), out)
+    if out.startswith("#") and not src.startswith("#"):
+        out = out.lstrip("#").strip()
+    if (
+        not src.startswith("**")
+        and out.startswith("**")
+        and out.endswith("**")
+        and len(out) > 4
+    ):
+        out = out[2:-2].strip()
+    return out
+
+
 def translate_text(*, model: str, text: str, language: str) -> str:
     """Translate a single piece of lesson/quiz text into `language` by shelling out to
     the local `claude` CLI in print mode.
@@ -420,6 +444,9 @@ def run_batch(
                             continue
 
                         translated = translate_text(model=model_name, text=text, language=language)
+                        translated = strip_added_title_markdown(
+                            field=field, source=text, translated=translated
+                        )
                         upsert_translation(
                             session_factory,
                             entity_type=entity_type,

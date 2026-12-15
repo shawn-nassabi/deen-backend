@@ -423,3 +423,34 @@ class TestRunBatchLivePath:
             source_row = rows_by_id[kwargs["entity_id"]]
             source_text = getattr(source_row, kwargs["field"])
             assert kwargs["source_hash"] == source_text_hash(source_text)
+
+
+def test_strip_added_title_markdown_removes_bold_wrapper() -> None:
+    from scripts.translate_lessons import strip_added_title_markdown
+
+    assert strip_added_title_markdown(
+        field="title", source="Proving Divine Justice", translated="**Prouver la Justice Divine**"
+    ) == "Prouver la Justice Divine"
+
+
+def test_strip_added_title_markdown_keeps_bodies_and_source_bold() -> None:
+    from scripts.translate_lessons import strip_added_title_markdown
+
+    assert strip_added_title_markdown(
+        field="content_body", source="x", translated="**bold** body"
+    ) == "**bold** body"
+    assert strip_added_title_markdown(
+        field="title", source="**Already bold**", translated="**Déjà gras**"
+    ) == "**Déjà gras**"
+    assert strip_added_title_markdown(field="title", source="A", translated="Mid **b** c") == "Mid **b** c"
+
+
+def test_strip_added_title_markdown_heading_and_runaway_paragraph() -> None:
+    from scripts.translate_lessons import strip_added_title_markdown
+
+    assert strip_added_title_markdown(
+        field="title", source="Qiyamah", translated="# القيامة\n\n**القيامة** هي الحياة ..."
+    ) == "القيامة"
+    assert strip_added_title_markdown(
+        field="title", source="Qiyamah", translated="# **Qiyamah**"
+    ) == "Qiyamah"
