@@ -366,6 +366,7 @@ Under Docker Compose, `REDIS_URL` from `.env` is **ignored** — `docker-compose
 | -------------------- | -------- | ------------------------------------------------------------------------------------------------- |
 | `ENV`                | No       | Runtime environment. `development` enables auth bypass for local testing (default: `development`) |
 | `CORS_ALLOW_ORIGINS` | No       | Comma-separated list of allowed CORS origins (default: `*`)                                       |
+| `ADMIN_USER_IDS`     | No       | Comma-separated Supabase user ids (JWT `sub`) allowed to create/update/delete lessons, lesson content and hikmah trees, and to create/delete/list all `/users` rows. Empty (default) means nobody can write content through the API. In `ENV=development` the bypass user is `dev-user-001`. |
 
 ## Development Tools
 
