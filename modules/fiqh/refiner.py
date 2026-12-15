@@ -15,6 +15,7 @@ from langchain_core.messages import HumanMessage
 from core import chat_models
 from core.chat_models import make_cached_system_message
 from core.resilience import anthropic_retry
+from core.llm_response import answer_text
 from modules.fiqh.sea import SEAResult
 
 logger = logging.getLogger(__name__)
@@ -107,7 +108,7 @@ def refine_query(
     try:
         model = chat_models.get_generator_model()
         response = model.invoke(_build_refine_messages(original_query, sea_result, prior_queries))
-        return _parse_refinements(response.content.strip(), original_query)
+        return _parse_refinements(answer_text(response), original_query)
     except Exception as e:
         logger.warning("[FIQH_REFINER] refine_query error, falling back to original: %s", e)
         return [original_query]
@@ -138,7 +139,7 @@ async def arefine_query(
         from core.token_telemetry import record_llm_usage
 
         record_llm_usage("fiqh_refiner", response)
-        return _parse_refinements(response.content.strip(), original_query)
+        return _parse_refinements(answer_text(response), original_query)
     except Exception:
         logger.error(
             "[FIQH_REFINER] arefine_query failed after retries, falling back to original",

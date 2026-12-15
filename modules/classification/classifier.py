@@ -3,6 +3,23 @@ from core import chat_models
 from core import prompt_templates
 from core.resilience import anthropic_retry
 from core.token_telemetry import record_llm_usage
+from core.llm_response import extract_text, is_refusal
+
+
+def _fiqh_bool(response) -> bool:
+    # Refusal -> True: the legacy pipeline then gives its existing "consult a
+    # qualified scholar" reply instead of generating an answer.
+    if is_refusal(response):
+        return True
+    return "true" in extract_text(response).strip().lower()
+
+
+def _non_islamic_bool(response) -> bool:
+    # Refusal -> False: treat as Islamic (no over-refusal); the downstream
+    # fiqh checks and generation handle the question from there.
+    if is_refusal(response):
+        return False
+    return "true" in extract_text(response).strip().lower()
 
 
 def classify_fiqh_query(query: str, session_id: str = None) -> bool:
@@ -21,8 +38,7 @@ def classify_fiqh_query(query: str, session_id: str = None) -> bool:
     chat_model = chat_models.get_classifier_model()
     messages = prompt_templates.fiqh_classifier_messages(query=query, chatContext=chatContext)
     response = chat_model.invoke(messages)
-    response = response.content.strip()
-    return "true" in response.lower()
+    return _fiqh_bool(response)
 
 
 @anthropic_retry
@@ -43,7 +59,7 @@ async def aclassify_fiqh_query(query: str, session_id: str = None) -> bool:
 
     messages = prompt_templates.fiqh_classifier_messages(query=query, chatContext=chatContext)
     response = await _aclassify_fiqh_query_call(messages)
-    return "true" in response.content.strip().lower()
+    return _fiqh_bool(response)
 
 
 def classify_non_islamic_query(query: str, session_id: str = None) -> bool:
@@ -61,8 +77,7 @@ def classify_non_islamic_query(query: str, session_id: str = None) -> bool:
     chat_model = chat_models.get_classifier_model()
     messages = prompt_templates.nonislamic_classifier_messages(query=query, chatContext=chatContext)
     response = chat_model.invoke(messages)
-    response = response.content.strip()
-    return "true" in response.lower()
+    return _non_islamic_bool(response)
 
 
 @anthropic_retry
@@ -80,7 +95,7 @@ async def aclassify_non_islamic_query(query: str, session_id: str = None) -> boo
     messages = prompt_templates.nonislamic_classifier_messages(query=query, chatContext=chatContext)
     response = await _aclassify_non_islamic_query_call(messages)
     record_llm_usage("non_islamic_classifier_tool", response)
-    return "true" in response.content.strip().lower()
+    return _non_islamic_bool(response)
 
 
 @anthropic_retry
@@ -103,7 +118,11 @@ async def aclassify_intent(query: str, session_id: str = None) -> str:
     messages = prompt_templates.intent_classifier_messages(query=query, chatContext=chatContext)
     response = await _aclassify_intent_call(messages)
     record_llm_usage("intent_classifier", response)
-    label = response.content.strip().lower()
+    if is_refusal(response):
+        # Refusal -> "islamic" (the existing fallback below); fiqh
+        # classification still runs next and fails closed on its own errors.
+        return "islamic"
+    label = extract_text(response).strip().lower()
     if label in ("islamic", "non_islamic", "casual"):
         return label
     # Fallback: if LLM returns unexpected output, treat as islamic to avoid over-refusal

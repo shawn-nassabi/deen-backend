@@ -25,9 +25,26 @@ Snapshots append to documentation/token_baseline.md (markdown section + JSON
 code block, mirroring scripts/loadtest_agentic.py -> documentation/async_baseline.md
 so a future ratchet test can regex-parse them).
 
-Cost model (list prices, USD per MTok): claude-sonnet-4-6 $3 in / $15 out,
-claude-haiku-4-5 $1 in / $5 out; cache read 0.1x input, cache write 1.25x
-(5-minute TTL). The enhancer is the only Haiku site today.
+Cost model (list prices, USD per MTok; cache multipliers apply to the input
+price; cache write = 5-minute TTL):
+    claude-sonnet-5-5           $2    in / $10   out, cache read 0.05x, write 1.25x
+    claude-haiku-5-5            $0.10 in / $0.50 out, cache read 0.1x,  write 1.25x
+                                (the up-to-100K-token prompt tier; a warning is
+                                printed when a Haiku 5.5 site averages more)
+    claude-sonnet-4-6           $3    in / $15   out, cache read 0.1x,  write 1.25x
+    claude-haiku-4-5[-YYYYMMDD] $1    in / $5    out, cache read 0.1x,  write 1.25x
+
+Each run is priced by the models it ran on: the server adds a "models"
+object ({"large": LARGE_LLM, "small": SMALL_LLM}) to the debug `usage` event,
+each turn stores it and the run payload records it at top level. Small-model
+sites (SMALL_LLM_SITES) are priced with the small model, every other site
+with the large one. Runs / turns recorded before DEE-72 carry no models and
+are priced exactly as before (Sonnet 4.6 / Haiku 4.5). An unknown model id
+prints a warning and is priced at the 5.5 model of its slot; the model
+actually used for pricing is recorded in the aggregate ("pricing_models").
+
+The A/B judge always uses JUDGE_MODEL (claude-sonnet-4-6, the model past
+verdicts used), independent of LARGE_LLM.
 """
 
 from __future__ import annotations
@@ -63,12 +80,28 @@ USAGE_FIELDS = (
     "cache_creation_input_tokens",
 )
 
-# Site -> model family for pricing. Everything is Sonnet except the enhancer
-# (the sole SMALL_LLM consumer today). Keep in sync with core/chat_models.py.
-HAIKU_SITES = {"enhancer"}
-PRICES_PER_MTOK = {"sonnet": (3.0, 15.0), "haiku": (1.0, 5.0)}
-CACHE_READ_MULT = 0.1
-CACHE_WRITE_MULT = 1.25
+# Sites that run on SMALL_LLM (both use core.chat_models.get_enhancer_model);
+# every other site runs on LARGE_LLM. Keep in sync with core/chat_models.py.
+# No recorded run contains history_summarizer, so old numbers do not move.
+SMALL_LLM_SITES = {"enhancer", "history_summarizer"}
+
+# model -> (input $/MTok, output $/MTok, cache-read mult, cache-write mult)
+MODEL_PRICES: Dict[str, Tuple[float, float, float, float]] = {
+    "claude-sonnet-5-5": (2.0, 10.0, 0.05, 1.25),
+    "claude-haiku-5-5": (0.10, 0.50, 0.1, 1.25),  # <=100K-token prompt tier
+    "claude-sonnet-4-6": (3.0, 15.0, 0.1, 1.25),
+    "claude-haiku-4-5": (1.0, 5.0, 0.1, 1.25),
+}
+# Runs recorded without a "models" object (everything before DEE-72).
+LEGACY_MODELS = {"large": "claude-sonnet-4-6", "small": "claude-haiku-4-5-20251001"}
+# Fallback price for an unknown model id, by slot.
+UNKNOWN_MODEL_FALLBACK = {"large": "claude-sonnet-5-5", "small": "claude-haiku-5-5"}
+HAIKU_5_5_TIER_LIMIT = 100_000  # prompt tokens per call
+
+JUDGE_MODEL = "claude-sonnet-4-6"
+
+_HAIKU_4_5 = re.compile(r"^claude-haiku-4-5(-\d{8})?$")
+_warned_unknown: set = set()
 
 RETRIEVAL_STEPS = {
     "retrieve_shia_documents_tool",
@@ -148,6 +181,7 @@ async def _drive_turn(client, url: str, query: str, session_id: str, language: s
         "usage_by_site": (usage or {}).get("by_site", {}),
         "usage_totals": (usage or {}).get("totals", {}),
         "usage_present": usage is not None,
+        "models": (usage or {}).get("models"),
         "answer_chars": len(answer),
         "answer": answer[:ANSWER_SNAPSHOT_CAP],
         "references": refs,
@@ -213,15 +247,68 @@ def _check_entry(entry: Dict[str, Any], turns: List[Dict[str, Any]]) -> Dict[str
 # ---------------------------------------------------------------------------
 
 
-def _site_cost_usd(site: str, rec: Dict[str, int]) -> float:
-    family = "haiku" if site in HAIKU_SITES else "sonnet"
-    p_in, p_out = PRICES_PER_MTOK[family]
+def _site_slot(site: str) -> str:
+    return "small" if site in SMALL_LLM_SITES else "large"
+
+
+def _resolve_models(models: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    """The run's {"large", "small"} models; legacy 4.6 / Haiku 4.5 when absent."""
+    models = models if isinstance(models, dict) else {}
+    return {
+        slot: (models.get(slot) or LEGACY_MODELS[slot])
+        for slot in ("large", "small")
+    }
+
+
+def _pricing_model(slot: str, model: str) -> str:
+    """MODEL_PRICES key used to price `model` in `slot` (warns once on unknown ids)."""
+    name = (model or "").strip()
+    if _HAIKU_4_5.match(name):
+        return "claude-haiku-4-5"
+    if name in MODEL_PRICES:
+        return name
+    fallback = UNKNOWN_MODEL_FALLBACK[slot]
+    if (slot, name) not in _warned_unknown:
+        _warned_unknown.add((slot, name))
+        print(f"WARNING: no price for model {name!r} ({slot} slot); pricing it as {fallback}.")
+    return fallback
+
+
+def _pricing_models(models: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    resolved = _resolve_models(models)
+    return {slot: _pricing_model(slot, resolved[slot]) for slot in ("large", "small")}
+
+
+def _site_cost_usd(site: str, rec: Dict[str, int], models: Optional[Dict[str, Any]] = None) -> float:
+    model = _pricing_models(models)[_site_slot(site)]
+    p_in, p_out, read_mult, write_mult = MODEL_PRICES[model]
     return (
         rec.get("input_tokens", 0) * p_in
-        + rec.get("cache_read_input_tokens", 0) * p_in * CACHE_READ_MULT
-        + rec.get("cache_creation_input_tokens", 0) * p_in * CACHE_WRITE_MULT
+        + rec.get("cache_read_input_tokens", 0) * p_in * read_mult
+        + rec.get("cache_creation_input_tokens", 0) * p_in * write_mult
         + rec.get("output_tokens", 0) * p_out
     ) / 1_000_000
+
+
+def _warn_haiku_5_5_tier(by_site: Dict[str, Dict[str, int]], models: Optional[Dict[str, Any]]) -> List[str]:
+    """Warn when a Haiku 5.5 site averages more than 100K prompt tokens per
+    call (priced at the <=100K tier; aggregates cannot show per-call size)."""
+    pricing = _pricing_models(models)
+    flagged = []
+    for site, rec in by_site.items():
+        if pricing[_site_slot(site)] != "claude-haiku-5-5":
+            continue
+        calls = int(rec.get("calls", 0) or 0)
+        prompt = sum(int(rec.get(k, 0) or 0) for k in (
+            "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+        if calls and prompt / calls > HAIKU_5_5_TIER_LIMIT:
+            flagged.append(site)
+            print(
+                f"WARNING: site {site!r} on claude-haiku-5-5 averages {prompt / calls:,.0f} prompt "
+                f"tokens per call (> {HAIKU_5_5_TIER_LIMIT:,}); priced at the <=100K tier, "
+                "so the cost shown is understated."
+            )
+    return flagged
 
 
 def _merge_by_site(target: Dict[str, Dict[str, int]], source: Dict[str, Dict[str, int]]) -> None:
@@ -232,21 +319,28 @@ def _merge_by_site(target: Dict[str, Dict[str, int]], source: Dict[str, Dict[str
             slot[k] += int(rec.get(k, 0) or 0)
 
 
-def _aggregate(entry_results: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _aggregate(entry_results: List[Dict[str, Any]], models: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Sum usage and price it. Each turn is priced by its own recorded models,
+    falling back to the run's `models`, then to the legacy 4.6 / Haiku 4.5."""
     by_site: Dict[str, Dict[str, int]] = {}
     n_turns = 0
+    cost = 0.0
     for entry in entry_results:
         for turn in entry["turns"]:
             n_turns += 1
             _merge_by_site(by_site, turn["usage_by_site"])
+            turn_models = turn.get("models") or models
+            for site, rec in (turn["usage_by_site"] or {}).items():
+                cost += _site_cost_usd(site, rec, turn_models)
     totals = {"calls": 0, **{k: 0 for k in USAGE_FIELDS}}
-    cost = 0.0
     for site, rec in by_site.items():
         totals["calls"] += rec["calls"]
         for k in USAGE_FIELDS:
             totals[k] += rec[k]
-        cost += _site_cost_usd(site, rec)
+    _warn_haiku_5_5_tier(by_site, models)
     return {
+        "models": _resolve_models(models),
+        "pricing_models": _pricing_models(models),
         "entries": len(entry_results),
         "turns": n_turns,
         "by_site": by_site,
@@ -257,7 +351,7 @@ def _aggregate(entry_results: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
-def _usage_table_md(by_site: Dict[str, Dict[str, int]]) -> str:
+def _usage_table_md(by_site: Dict[str, Dict[str, int]], models: Optional[Dict[str, Any]] = None) -> str:
     lines = [
         "| site | calls | input | output | cache_read | cache_write | $ |",
         "|---|---:|---:|---:|---:|---:|---:|",
@@ -267,7 +361,7 @@ def _usage_table_md(by_site: Dict[str, Dict[str, int]]) -> str:
         lines.append(
             f"| {site} | {rec['calls']} | {rec['input_tokens']:,} | {rec['output_tokens']:,} "
             f"| {rec['cache_read_input_tokens']:,} | {rec['cache_creation_input_tokens']:,} "
-            f"| {_site_cost_usd(site, rec):.4f} |"
+            f"| {_site_cost_usd(site, rec, models):.4f} |"
         )
     return "\n".join(lines)
 
@@ -318,13 +412,19 @@ async def run_bench(args) -> Dict[str, Any]:
                 }
             )
 
+    # The models the server ran on (from the debug usage event); None when an
+    # older server does not report them -> legacy pricing.
+    run_models = next(
+        (t["models"] for r in results for t in r["turns"] if t.get("models")), None
+    )
+
     slices: Dict[str, Any] = {}
     for slice_name in ("general", "fiqh", "routing"):
         slice_entries = [r for r in results if r["slice"] == slice_name]
         if slice_entries:
-            slices[slice_name] = _aggregate(slice_entries)
+            slices[slice_name] = _aggregate(slice_entries, run_models)
 
-    overall = _aggregate(results)
+    overall = _aggregate(results, run_models)
     routing_failures = [r["id"] for r in results if not r["routing_ok"]]
     check_failures = {
         r["id"]: [k for k, v in r.items() if isinstance(v, bool) and not v and k != "all_ok"]
@@ -337,6 +437,7 @@ async def run_bench(args) -> Dict[str, Any]:
         "mode": "token-bench",
         "url": args.url,
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "models": run_models,
         "n_entries": len(results),
         "overall": overall,
         "slices": slices,
@@ -349,6 +450,8 @@ async def run_bench(args) -> Dict[str, Any]:
 def _print_report(payload: Dict[str, Any]) -> None:
     print("\n" + "=" * 72)
     print(f"Token bench — label={payload['label']!r} — {payload['timestamp']}")
+    pricing = payload["overall"].get("pricing_models") or _pricing_models(payload.get("models"))
+    print(f"Models: {payload.get('models') or 'not recorded (legacy pricing)'}; priced as {pricing}")
     print("=" * 72)
     for slice_name, agg in payload["slices"].items():
         print(
@@ -357,7 +460,7 @@ def _print_report(payload: Dict[str, Any]) -> None:
             f"${agg['cost_usd']} total, ${agg['mean_cost_per_turn_usd']}/turn, "
             f"{agg['mean_input_tokens_per_turn']} uncached input tok/turn) ---"
         )
-        print(_usage_table_md(agg["by_site"]))
+        print(_usage_table_md(agg["by_site"], payload.get("models")))
     overall = payload["overall"]
     print(
         f"\nOVERALL: {overall['turns']} turns | "
@@ -471,8 +574,6 @@ def run_judge(args) -> int:
     from dotenv import load_dotenv
 
     load_dotenv()
-    import os
-
     import anthropic
 
     baseline_label, candidate_label = args.judge
@@ -499,7 +600,10 @@ def run_judge(args) -> int:
         raise SystemExit("No shared answered entries between the two runs.")
 
     client = anthropic.Anthropic()
-    judge_model = os.getenv("LARGE_LLM", "claude-sonnet-4-6")
+    # Fixed, independent of LARGE_LLM, so verdicts stay comparable with past
+    # runs. The call below (max_tokens 500, no thinking / effort / temperature,
+    # text blocks only) is valid for Sonnet 4.6.
+    judge_model = JUDGE_MODEL
     wins = {"baseline": 0, "candidate": 0, "tie": 0}
     axis_sums = {"baseline": {}, "candidate": {}}
     verdicts = []

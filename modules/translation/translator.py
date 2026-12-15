@@ -3,6 +3,7 @@ import logging
 from core import chat_models
 from core import prompt_templates
 from core.resilience import anthropic_retry
+from core.llm_response import LLMNoAnswerError, answer_text
 
 logger = logging.getLogger(__name__)
 
@@ -25,8 +26,11 @@ def translate_to_english(text: str, source_language: str | None = None) -> str:
         chat_model = chat_models.get_translator_model()
         messages = prompt_templates.translation_messages(source_language=source_language or "unknown", text=text)
         response = chat_model.invoke(messages)
-        out = (getattr(response, "content", None) or "").strip()
-        return out or text
+        return answer_text(response)
+    except LLMNoAnswerError:
+        # Refusal or empty output: keep the original text.
+        logger.warning("translate_to_english: no usable model output; returning original text")
+        return text
     except Exception:
         logger.error("translate_to_english error", exc_info=True)
         return text
@@ -55,8 +59,11 @@ async def atranslate_to_english(text: str, source_language: str | None = None) -
         from core.token_telemetry import record_llm_usage
 
         record_llm_usage("translator", response)
-        out = (getattr(response, "content", None) or "").strip()
-        return out or text
+        return answer_text(response)
+    except LLMNoAnswerError:
+        # Refusal or empty output: keep the original text.
+        logger.warning("atranslate_to_english: no usable model output; returning original text")
+        return text
     except Exception:
         logger.error("atranslate_to_english failed after retries", exc_info=True)
         return text
