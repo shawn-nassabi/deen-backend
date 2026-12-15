@@ -11,6 +11,7 @@ import logging
 import time
 
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from core.chat_models import get_enhancer_model
 from core.llm_response import StreamTextCollector, extract_text, is_refusal
@@ -49,6 +50,28 @@ class PrimerService:
         self.db = db
         self.embedding_service = EmbeddingService(db)
 
+    # ------------------------------------------------------------------
+    # Event-loop safety
+    #
+    # Every DB touch in this service is synchronous SQLAlchemy (psycopg2).
+    # The async entry points below are awaited on the event loop, so each
+    # sync DB step is pushed onto the threadpool with ``run_in_threadpool``.
+    # Running them inline would block the loop on network I/O -- and, worse,
+    # on a QueuePool checkout when the size-2+1 sync pool is busy. The
+    # connections that would free the pool belong to sync routes whose
+    # ``get_db`` teardown is itself scheduled through the event loop, so a
+    # blocked loop can never release them: every request on the worker
+    # hangs until ``pool_timeout`` (30 s) fires. That was the lesson-open
+    # hang of 2026-12-15 (6 concurrent requests, all stuck for 30 s).
+    # ------------------------------------------------------------------
+
+    async def _release_connection(self) -> None:
+        """Return the session's pooled connection (if any) off the event loop.
+
+        The session stays usable; the next query lazily checks out again.
+        """
+        await run_in_threadpool(self.db.close)
+
     async def stream_personalized_primer(
         self,
         user_id: str,
@@ -71,7 +94,9 @@ class PrimerService:
             if not force_refresh:
                 yield {"type": "status", "message": "Checking cache..."}
 
-                cached_result = self._get_cached_primer(user_id, lesson_id)
+                cached_result = await run_in_threadpool(
+                    self._get_cached_primer, user_id, lesson_id
+                )
 
                 if cached_result:
                     # Send cached bullets one by one
@@ -123,7 +148,7 @@ class PrimerService:
         # Fetch lesson
         yield {"type": "status", "message": "Fetching lesson details..."}
         db_start = time.perf_counter()
-        lesson = lesson_crud.get(self.db, lesson_id)
+        lesson = await run_in_threadpool(lesson_crud.get, self.db, lesson_id)
 
         if not lesson:
             logger.error(f"Lesson not found | lesson_id={lesson_id}")
@@ -138,7 +163,8 @@ class PrimerService:
 
         # Fetch user signals
         yield {"type": "status", "message": "Analyzing your learning history..."}
-        user_signals = self._fetch_user_signals(
+        user_signals = await run_in_threadpool(
+            self._fetch_user_signals,
             user_id=user_id,
             lesson_id=lesson_id,
             lesson_tags=lesson.tags or [],
@@ -201,7 +227,8 @@ class PrimerService:
         # Cache the primer
         yield {"type": "status", "message": "Saving for future use..."}
         cache_start = time.perf_counter()
-        self._cache_primer(
+        await run_in_threadpool(
+            self._cache_primer,
             user_id=user_id,
             lesson_id=lesson_id,
             lesson=lesson,
@@ -245,7 +272,9 @@ class PrimerService:
         try:
             # Check cache first (unless force_refresh)
             if not force_refresh:
-                cached_result = self._get_cached_primer(user_id, lesson_id)
+                cached_result = await run_in_threadpool(
+                    self._get_cached_primer, user_id, lesson_id
+                )
 
                 if cached_result:
                     total_duration = time.perf_counter() - start_time
@@ -310,14 +339,15 @@ class PrimerService:
 
         # Fetch lesson and user signals
         db_start = time.perf_counter()
-        lesson = lesson_crud.get(self.db, lesson_id)
+        lesson = await run_in_threadpool(lesson_crud.get, self.db, lesson_id)
 
         if not lesson:
             logger.error(f"Lesson not found | lesson_id={lesson_id}")
             return self._fallback_response()
 
         # Fetch user signals
-        user_signals = self._fetch_user_signals(
+        user_signals = await run_in_threadpool(
+            self._fetch_user_signals,
             user_id=user_id,
             lesson_id=lesson_id,
             lesson_tags=lesson.tags or [],
@@ -349,7 +379,8 @@ class PrimerService:
 
         # Cache the primer
         cache_start = time.perf_counter()
-        self._cache_primer(
+        await run_in_threadpool(
+            self._cache_primer,
             user_id=user_id,
             lesson_id=lesson_id,
             lesson=lesson,
@@ -726,7 +757,7 @@ class PrimerService:
         ])
 
         # Fetch and format lesson content from lesson_content table
-        content_pages = self._fetch_lesson_content(lesson.id)
+        content_pages = await run_in_threadpool(self._fetch_lesson_content, lesson.id)
         lesson_content = self._format_lesson_content(content_pages)
 
         # Format user notes
@@ -796,7 +827,7 @@ class PrimerService:
         # don't starve the size-2+1 sync pool (same rule as the hikmah quiz
         # memory path in services/hikmah_quiz_service.py). The session stays
         # usable — _cache_primer re-acquires a connection for the short write.
-        self.db.close()
+        await self._release_connection()
         # model = get_enhancer_model()
         # response = await model.ainvoke(messages)
         response = await primers_model.ainvoke(messages)
@@ -835,7 +866,7 @@ class PrimerService:
         ])
 
         # Fetch and format lesson content
-        content_pages = self._fetch_lesson_content(lesson.id)
+        content_pages = await run_in_threadpool(self._fetch_lesson_content, lesson.id)
         lesson_content = self._format_lesson_content(content_pages)
 
         # Format user notes
@@ -870,7 +901,7 @@ class PrimerService:
         # primer streams don't pin the entire size-2+1 sync pool and starve
         # other sync routes (hikmah trees, quiz-submit). The session stays
         # usable — _cache_primer re-acquires a connection for the short write.
-        self.db.close()
+        await self._release_connection()
         # model = get_enhancer_model()
 
         # Stream the response and send chunks immediately

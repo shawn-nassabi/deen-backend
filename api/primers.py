@@ -1,11 +1,13 @@
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+import anyio
 import asyncio
 import logging
 import json
 
-from db.session import get_db
+from db.session import SessionLocal, get_db
 from db.crud.lessons import lesson_crud
 from services.primer_service import PrimerService
 from core.auth import auth
@@ -26,8 +28,17 @@ primers_router = APIRouter(
 )
 
 
+# Sync-DB rule for this router: the sync SQLAlchemy pool (db/session.py) is
+# tiny (2+1) and blocking. Never run a sync DB call directly on the event loop
+# from an ``async def`` handler -- a pool checkout that has to wait blocks the
+# loop, and the sync routes holding the connections can't run their get_db
+# teardown (it is scheduled through the loop), so every request on the worker
+# deadlocks until pool_timeout (30 s). Use a plain ``def`` handler (FastAPI
+# runs it in the threadpool) or ``await run_in_threadpool(...)``.
+
+
 @primers_router.get("/{lesson_id}/baseline", response_model=BaselinePrimerResponse)
-async def get_baseline_primer(
+def get_baseline_primer(
     lesson_id: int,
     credentials: JWTAuthorizationCredentials = Depends(auth),
     db: Session = Depends(get_db),
@@ -115,7 +126,7 @@ async def get_personalized_primer(
         )
 
         # Validate lesson exists
-        lesson = lesson_crud.get(db, request.lesson_id)
+        lesson = await run_in_threadpool(lesson_crud.get, db, request.lesson_id)
         if not lesson:
             logger.warning(
                 "Lesson not found",
@@ -173,7 +184,6 @@ async def get_personalized_primer(
 async def stream_personalized_primer(
     request: PersonalizedPrimerRequest,
     credentials: JWTAuthorizationCredentials = Depends(auth),
-    db: Session = Depends(get_db),
 ):
     """
     Stream personalized primer generation in real-time.
@@ -210,6 +220,14 @@ async def stream_personalized_primer(
 
     async def event_generator():
         """Generate SSE events for streaming primer generation"""
+        # The stream owns its own session instead of using Depends(get_db):
+        # in this FastAPI version yield-dependencies are torn down when the
+        # handler returns the StreamingResponse, i.e. BEFORE this generator
+        # runs, so a dependency session would be closed up front and then
+        # silently re-checked-out (and never closed) by the queries below.
+        # PrimerService runs every DB step in the threadpool and releases the
+        # connection before the LLM stream; this finally returns it for good.
+        db = SessionLocal()
         try:
             logger.info(
                 "Starting streaming primer generation",
@@ -227,7 +245,7 @@ async def stream_personalized_primer(
             yield f"event: status\ndata: {json.dumps({'message': 'Starting primer generation...'})}\n\n"
 
             # Validate lesson exists
-            lesson = lesson_crud.get(db, request.lesson_id)
+            lesson = await run_in_threadpool(lesson_crud.get, db, request.lesson_id)
             if not lesson:
                 logger.warning(
                     "Lesson not found",
@@ -307,6 +325,12 @@ async def stream_personalized_primer(
             # Send error event
             yield f"event: error\ndata: {json.dumps({'error': 'Internal server error', 'personalized_available': False})}\n\n"
             yield f"event: done\ndata: {json.dumps({'success': False})}\n\n"
+
+        finally:
+            # Shielded so the connection is still returned when the client
+            # disconnects (the generator is being cancelled at this point).
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(db.close)
 
     return StreamingResponse(
         event_generator(),

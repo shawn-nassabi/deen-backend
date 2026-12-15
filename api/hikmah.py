@@ -93,7 +93,7 @@ async def chat_pipeline_stream_ep(
     "/pages/{lesson_content_id}/quiz-questions",
     response_model=LessonPageQuizQuestionsResponse,
 )
-async def get_page_quiz_questions(
+def get_page_quiz_questions(
     lesson_content_id: int,
     credentials: JWTAuthorizationCredentials = Depends(auth),
     db: Session = Depends(get_db),
@@ -149,7 +149,7 @@ async def submit_page_quiz_answer(
     status_code=status.HTTP_201_CREATED,
     response_model=QuizQuestionAdminResponse,
 )
-async def create_page_quiz_question(
+def create_page_quiz_question(
     lesson_content_id: int,
     request: QuizQuestionCreateRequest,
     credentials: JWTAuthorizationCredentials = Depends(auth),
@@ -176,7 +176,7 @@ async def create_page_quiz_question(
     "/pages/{lesson_content_id}/quiz-questions/admin",
     response_model=LessonPageQuizQuestionsAdminResponse,
 )
-async def list_page_quiz_questions_admin(
+def list_page_quiz_questions_admin(
     lesson_content_id: int,
     include_inactive: bool = Query(False),
     credentials: JWTAuthorizationCredentials = Depends(auth),
@@ -206,7 +206,7 @@ async def list_page_quiz_questions_admin(
     "/pages/{lesson_content_id}/quiz-questions/{question_id}",
     response_model=QuizQuestionAdminResponse,
 )
-async def get_page_quiz_question(
+def get_page_quiz_question(
     lesson_content_id: int,
     question_id: int,
     credentials: JWTAuthorizationCredentials = Depends(auth),
@@ -239,7 +239,7 @@ async def get_page_quiz_question(
     "/pages/{lesson_content_id}/quiz-questions/{question_id}",
     response_model=QuizQuestionAdminResponse,
 )
-async def replace_page_quiz_question(
+def replace_page_quiz_question(
     lesson_content_id: int,
     question_id: int,
     request: QuizQuestionPutRequest,
@@ -275,7 +275,7 @@ async def replace_page_quiz_question(
     "/pages/{lesson_content_id}/quiz-questions/{question_id}",
     response_model=QuizQuestionAdminResponse,
 )
-async def patch_page_quiz_question(
+def patch_page_quiz_question(
     lesson_content_id: int,
     question_id: int,
     request: QuizQuestionPatchRequest,
@@ -313,7 +313,7 @@ async def patch_page_quiz_question(
     "/pages/{lesson_content_id}/quiz-questions/{question_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def delete_page_quiz_question(
+def delete_page_quiz_question(
     lesson_content_id: int,
     question_id: int,
     credentials: JWTAuthorizationCredentials = Depends(auth),
