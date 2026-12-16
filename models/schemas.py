@@ -2,6 +2,8 @@ from pydantic import BaseModel, Field, model_validator
 from typing import Literal, Optional, Dict, Any, List
 from datetime import datetime
 
+from core.languages import DEFAULT_LANGUAGE, AppLanguage
+
 
 class ChatRequest(BaseModel):
     user_query: str
@@ -17,6 +19,8 @@ class ElaborationRequest(BaseModel):
     lesson_name: str
     lesson_summary: str
     user_id: str = None  # Optional: If provided, memory agent will take notes
+    # DEE-63: app display language for the answer. Case-insensitive; unknown -> 422.
+    language: AppLanguage = DEFAULT_LANGUAGE
 
 
 class ReferenceRequest(BaseModel):
@@ -30,6 +34,8 @@ class PersonalizedPrimerRequest(BaseModel):
     lesson_id: int
     force_refresh: bool = False
     filter: bool = False
+    # DEE-63: app display language for the bullets. Case-insensitive; unknown -> 422.
+    language: AppLanguage = DEFAULT_LANGUAGE
 
 
 class PersonalizedPrimerResponse(BaseModel):

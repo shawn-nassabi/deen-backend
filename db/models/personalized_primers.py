@@ -10,6 +10,9 @@ class PersonalizedPrimer(Base):
     # Composite primary key
     user_id = Column(String(128), primary_key=True, nullable=False)
     lesson_id = Column(BigInteger, ForeignKey('lessons.id', ondelete='CASCADE'), primary_key=True, nullable=False)
+    # DEE-63: app display language the bullets were generated in. Part of the
+    # key so an English primer is never served to an Arabic request (and vice versa).
+    language = Column(Text, primary_key=True, nullable=False, server_default='english')
 
     # Content
     personalized_bullets = Column(JSONB, nullable=False)  # Array of 2-3 personalized bullet strings

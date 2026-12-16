@@ -79,6 +79,9 @@ NODE_STATUS_MESSAGES = {
     "agent": "Agent thinking...",
     "tools": None,  # intentional: per-tool messages on 'agent' event cover this window
     "generate_response": "Preparing answer...",
+    # Planner skipped retrieval; the node event arrives after retrieval
+    # finishes and the "Preparing answer..." status follows immediately.
+    "fallback_retrieval": None,
     "check_early_exit": "Finalizing...",
     # Fiqh FAIR-RAG pipeline nodes
     "fiqh_subgraph": "Processing fiqh query (this may take 10-15 seconds)...",

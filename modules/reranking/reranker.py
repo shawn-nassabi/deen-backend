@@ -35,6 +35,27 @@ HADITH_METADATA_WHITELIST = (
 )
 
 
+_NAN_PARAGRAPH = "nan"
+
+
+def _strip_nan_paragraphs(text: str) -> str:
+    """Drop paragraphs that are the literal string "nan".
+
+    Some corpus rows (e.g. Nahj al-Balagha) were ingested from a dataframe whose
+    empty cells were stringified as "nan" and joined into the text. Those
+    placeholders must never reach the generator or the app's reference cards.
+    A text made only of placeholders becomes "" (formatters then show their
+    "No text available" fallback).
+    """
+    if not text or _NAN_PARAGRAPH not in text.lower():
+        return text
+    lines = [line for line in text.split("\n") if line.strip().lower() != _NAN_PARAGRAPH]
+    cleaned = "\n".join(lines)
+    while "\n\n\n" in cleaned:
+        cleaned = cleaned.replace("\n\n\n", "\n\n")
+    return cleaned.strip()
+
+
 def _whitelist_metadata(md: dict) -> dict:
     if not isinstance(md, dict):
         return {}
@@ -177,8 +198,8 @@ def rerank_documents(dense_results, sparse_results, no_of_docs):
             {
                 "hadith_id": hadith_id,
                 "metadata": _whitelist_metadata(data["metadata"]),
-                "page_content_en": data["page_content_en"],
-                "page_content_ar": data["page_content_ar"]
+                "page_content_en": _strip_nan_paragraphs(data["page_content_en"]),
+                "page_content_ar": _strip_nan_paragraphs(data["page_content_ar"]),
             }
             for hadith_id, data in top
         ]

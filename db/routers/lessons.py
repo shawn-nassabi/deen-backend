@@ -6,11 +6,16 @@ from ..crud.lessons import lesson_crud
 from ..models.lessons import Lesson
 from ..schemas.lessons import LessonCreate, LessonRead, LessonUpdate
 from services import lesson_translation_service
+from core.auth import auth
+from core.authz import require_admin
 
-router = APIRouter(prefix="/lessons", tags=["lessons"])
+# Shared course content: every route needs a valid token (the apps have no
+# signed-out mode); create/update/delete additionally need an admin listed in
+# ADMIN_USER_IDS (see core/authz.py).
+router = APIRouter(prefix="/lessons", tags=["lessons"], dependencies=[Depends(auth)])
 
 @router.post("", response_model=LessonRead)
-def create_lesson(payload: LessonCreate, db: Session = Depends(get_db)):
+def create_lesson(payload: LessonCreate, db: Session = Depends(get_db), _admin: str = Depends(require_admin)):
     return lesson_crud.create(db, payload)
 
 @router.get("", response_model=List[LessonRead])
@@ -77,14 +82,14 @@ def get_lesson(
     return obj
 
 @router.patch("/{lesson_id}", response_model=LessonRead)
-def update_lesson(lesson_id: int, payload: LessonUpdate, db: Session = Depends(get_db)):
+def update_lesson(lesson_id: int, payload: LessonUpdate, db: Session = Depends(get_db), _admin: str = Depends(require_admin)):
     obj = lesson_crud.get(db, lesson_id)
     if not obj:
         raise HTTPException(404, "Lesson not found")
     return lesson_crud.update(db, obj, payload)
 
 @router.delete("/{lesson_id}", status_code=204)
-def delete_lesson(lesson_id: int, db: Session = Depends(get_db)):
+def delete_lesson(lesson_id: int, db: Session = Depends(get_db), _admin: str = Depends(require_admin)):
     obj = lesson_crud.get(db, lesson_id)
     if not obj:
         raise HTTPException(404, "Lesson not found")

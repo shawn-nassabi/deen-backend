@@ -35,6 +35,7 @@ from anthropic import Anthropic
 from pinecone import Pinecone
 
 from core.config import DEEN_DENSE_INDEX_NAME, PINECONE_API_KEY, QURAN_DENSE_INDEX_NAME
+from core.languages import TRANSLATION_LANGUAGES
 from core.logging_config import setup_logging
 from core.utils import decompress_text
 from db.models.reference_translations import ReferenceTranslation
@@ -47,7 +48,8 @@ logger = logging.getLogger(__name__)
 # Constants
 # ------------------------------------------------------------------ #
 
-SUPPORTED_LANGUAGES = ["arabic", "farsi", "urdu", "german", "bahasa melayu", "french"]
+# Canonical list lives in core/languages.py (shared with the API language validation).
+SUPPORTED_LANGUAGES = list(TRANSLATION_LANGUAGES)
 REF_TYPE_CHOICES = ["hadith", "quran_translation", "tafsir_text"]
 
 # Quran MT hold-out (DEE-67 follow-up): the stored Quran text
