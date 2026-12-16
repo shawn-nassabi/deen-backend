@@ -62,6 +62,12 @@ python scripts/translate_lessons.py --audit --apply-cleanup    # rewrite rows wh
 python scripts/translate_lessons.py --audit --delete-invalid   # delete invalid rows so a re-run regenerates them; prints + confirms first (--yes skips the prompt)
 # Every translation is validated before upsert; invalid output is retried (MAX_TRANSLATION_ATTEMPTS) then skipped + logged, never stored.
 # Note: run `alembic upgrade head` once (creates the lesson_translations table) before this script's writes will succeed.
+
+# Copy lesson_translations dev -> prod (DEE-69, one-off ops; source = app DB config, target = $PROD_DATABASE_URL)
+python scripts/sync_lesson_translations.py                      # dry run (default): counts per entity_type x language x bucket, no writes
+python scripts/sync_lesson_translations.py --apply              # single-transaction upsert after a typed "yes" (--yes skips the prompt)
+# Copies a row only when prod's English source text hashes to the dev row's source_hash; never overwrites human-reviewed prod rows; skips primer cache rows.
+# Prod needs `alembic upgrade head` first. Rows skipped as missing_in_target / source_text_differs: fill them by running scripts/translate_lessons.py against prod.
 # Qur'an-preservation relies solely on the hardened system prompt (no reliable per-row Quran marker exists in lesson_content -- see db/models/lesson_translations.py docstring). Sample-review translated content_body/explanation fields for embedded Qur'anic verses before enabling any language in production, per dee63-translation-review-workflow.
 
 # Docker
