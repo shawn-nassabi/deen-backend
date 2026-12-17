@@ -65,7 +65,12 @@ _HAIKU_5_5 = "claude-haiku-5-5"
 _SAMPLING_OK = re.compile(r"^(claude-sonnet-4-6|claude-haiku-4-5(-\d{8})?)$")
 
 
-def anthropic_request_kwargs(model: str, *, temperature: Optional[float] = None) -> dict:
+def anthropic_request_kwargs(
+    model: str,
+    *,
+    temperature: Optional[float] = None,
+    effort_level: Optional[str] = None,
+) -> dict:
     """Return the ChatAnthropic constructor kwargs (beyond model/api_key/
     max_tokens/retries/timeout) that `model` accepts.
 
@@ -73,14 +78,23 @@ def anthropic_request_kwargs(model: str, *, temperature: Optional[float] = None)
     from core.config at call time and travels in model_kwargs["output_config"].
     `temperature` is passed through only to models that accept sampling
     parameters; it is silently dropped for the 5.5 models and unknown models.
+
+    `effort_level` is the per-request answer effort (DEE-61, core.effort_level):
+    "quick" gives Sonnet 5.5 QUICK_SONNET_5_5_EFFORT (medium or high); every
+    other model, and None / "high", get exactly the default settings.
     """
     import core.config as config
 
     name = (model or "").strip()
     if name == _SONNET_5_5:
+        effort = (
+            config.QUICK_SONNET_5_5_EFFORT
+            if effort_level == "quick"
+            else config.SONNET_5_5_EFFORT
+        )
         return {
             "thinking": {"type": "between_tools"},
-            "model_kwargs": {"output_config": {"effort": config.SONNET_5_5_EFFORT}},
+            "model_kwargs": {"output_config": {"effort": effort}},
         }
     if name == _HAIKU_5_5:
         return {
@@ -118,6 +132,7 @@ def _build_model(
     *,
     temperature: Optional[float] = None,
     timeout: int = _ANTHROPIC_TIMEOUT_S,
+    effort_level: Optional[str] = None,
 ) -> ChatAnthropic:
     return ChatAnthropic(
         model=model,
@@ -125,18 +140,34 @@ def _build_model(
         max_tokens=max_tokens,
         max_retries=_ANTHROPIC_MAX_RETRIES,
         timeout=timeout,
-        **anthropic_request_kwargs(model, temperature=temperature),
+        **anthropic_request_kwargs(model, temperature=temperature, effort_level=effort_level),
     )
 
 
-def get_generator_model():
+# DEE-61: max_tokens backstop for quick answers (target ~150 words). A cost
+# backstop only — the length comes from the prompt directive.
+_QUICK_GENERATOR_MAX_TOKENS = 2000
+
+
+def get_generator_model(quick: bool = False):
     """Returns ChatAnthropic for long-form generation (fiqh answers, general responses).
 
     max_tokens 8000: a benchmark answer reached 4,090 tokens on Sonnet 4.6, and
     the 5.5 tokenizer uses ~30% more tokens for the same text. Timeout 120s
     (see _GENERATOR_TIMEOUT_S).
+
+    quick=True (DEE-61, non-fiqh `effort_level=quick` answers only): quick
+    model effort and a 2000-token max_tokens backstop. The fiqh path always
+    calls this with no argument.
     """
     from core.config import LARGE_LLM
+    if quick:
+        return _build_model(
+            LARGE_LLM,
+            _QUICK_GENERATOR_MAX_TOKENS,
+            timeout=_GENERATOR_TIMEOUT_S,
+            effort_level="quick",
+        )
     return _build_model(LARGE_LLM, 8000, timeout=_GENERATOR_TIMEOUT_S)
 
 

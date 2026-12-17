@@ -109,6 +109,7 @@ def record_cache_metrics_breadcrumb(
     input_tokens_total: int | None = None,
     output_tokens_total: int | None = None,
     usage_by_site: dict | None = None,
+    effort_level: str | None = None,
 ) -> None:
     """Emit a per-turn cache-efficiency breadcrumb on the current Sentry scope.
 
@@ -133,6 +134,8 @@ def record_cache_metrics_breadcrumb(
             omission rule as input_tokens_total
         usage_by_site: per-site usage map from core.token_telemetry; same
             omission rule
+        effort_level: requested DEE-61 effort level; the caller passes it
+            only when it is not the default ("high")
     """
     if not SENTRY_ENABLED:
         return
@@ -151,6 +154,8 @@ def record_cache_metrics_breadcrumb(
         data["output_tokens_total"] = output_tokens_total
     if usage_by_site is not None:
         data["usage_by_site"] = usage_by_site
+    if effort_level is not None:
+        data["effort_level"] = effort_level
     sentry_sdk.add_breadcrumb(
         category="cache_metrics",
         level="info",
