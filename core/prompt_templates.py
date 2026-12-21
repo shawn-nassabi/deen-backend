@@ -3,6 +3,7 @@ import os
 from langchain.prompts import ChatPromptTemplate  # Only for excluded enhancer templates
 from langchain_core.messages import SystemMessage, HumanMessage
 from core.chat_models import make_cached_system_message
+from core.languages import DEFAULT_LANGUAGE, is_default_language, language_display_name
 
 
 # Promt templates for user response generation
@@ -502,6 +503,18 @@ Here are the list of references that you can choose to incorporate in your short
 hikmahElaborationUserTemplate = """Could you please elaborate on the following text: {selected_text}
 """
 
+# DEE-63: appended to the HUMAN message (the dynamic part) only when the app
+# language is not English, so English requests keep the exact prompt bytes.
+hikmahElaborationLanguageTemplate = """
+
+RESPONSE LANGUAGE: Write your entire elaboration in {language_name}, whatever language the selected text, lesson context or references are in. This includes the "selected text is not sufficient" message if that rule applies.
+- Quote Qur'anic verses and hadith in their original Arabic exactly as given, then give their meaning in {language_name}. Never alter the Arabic text.
+- Keep the citation details (book, chapter, hadith number, surah and ayah) complete; book and surah names may stay in their usual transliterated form.
+- Islamic technical terms (e.g. Tawhid, 'Adl, Imamah, wilayah) may stay transliterated, with a short {language_name} explanation where helpful.
+- Keep the same markdown formatting rules.
+"""
+
+
 def hikmah_elaboration_messages(
     selected_text: str,
     context_text: str,
@@ -509,7 +522,15 @@ def hikmah_elaboration_messages(
     lesson_name: str,
     lesson_summary: str,
     references: str,
+    language: str = DEFAULT_LANGUAGE,
 ) -> list:
+    user_content = hikmahElaborationUserTemplate.format(
+        selected_text=selected_text,
+    )
+    if not is_default_language(language):
+        user_content += hikmahElaborationLanguageTemplate.format(
+            language_name=language_display_name(language),
+        )
     return [
         SystemMessage(content=hikmahElaborationSystemTemplate.format(
             hikmah_tree_name=hikmah_tree_name,
@@ -518,9 +539,7 @@ def hikmah_elaboration_messages(
             context_text=context_text,
             references=references,
         )),
-        HumanMessage(content=hikmahElaborationUserTemplate.format(
-            selected_text=selected_text,
-        )),
+        HumanMessage(content=user_content),
     ]
 
 
@@ -584,6 +603,17 @@ If the user's notes aren't relevant to THIS lesson's specific concepts, return a
 Each primer should clarify a concept from THIS lesson that the user needs to understand to make the lesson easier to follow.
 """
 
+# DEE-63: appended to the HUMAN message only when the app language is not
+# English. The cached system prompt above stays byte-identical for every
+# language (prompt-cache prefix), and English requests keep the exact bytes.
+primerGenerationLanguageTemplate = """
+OUTPUT LANGUAGE:
+Write every primer string in {language_name}. The lesson content, baseline and user notes above may be in English; use them as input only.
+Keep the JSON structure and the key "personalized_bullets" exactly as specified (in English).
+Quote any Qur'anic verse or Arabic phrase in its original Arabic; Islamic technical terms (e.g. Tawhid, Wudu, Tajweed) may stay transliterated.
+"""
+
+
 def primer_generation_messages(
     lesson_title: str,
     lesson_content: str,
@@ -592,16 +622,55 @@ def primer_generation_messages(
     user_interest_notes: str,
     user_knowledge_notes: str,
     user_preference_notes: str,
+    language: str = DEFAULT_LANGUAGE,
 ) -> list:
+    user_content = primerGenerationUserTemplate.format(
+        lesson_title=lesson_title,
+        lesson_content=lesson_content,
+        baseline_bullets=baseline_bullets,
+        user_learning_notes=user_learning_notes,
+        user_interest_notes=user_interest_notes,
+        user_knowledge_notes=user_knowledge_notes,
+        user_preference_notes=user_preference_notes,
+    )
+    if not is_default_language(language):
+        user_content += primerGenerationLanguageTemplate.format(
+            language_name=language_display_name(language),
+        )
     return [
         make_cached_system_message(primerGenerationSystemTemplate),
-        HumanMessage(content=primerGenerationUserTemplate.format(
-            lesson_title=lesson_title,
-            lesson_content=lesson_content,
-            baseline_bullets=baseline_bullets,
-            user_learning_notes=user_learning_notes,
-            user_interest_notes=user_interest_notes,
-            user_knowledge_notes=user_knowledge_notes,
-            user_preference_notes=user_preference_notes,
+        HumanMessage(content=user_content),
+    ]
+
+
+# DEE-63: translating the stored English baseline primer (bullets + glossary)
+# into an app language. Static system prompt (cached); the language and the
+# text go in the human message.
+baselinePrimerTranslationSystemTemplate = """
+You are a faithful translator of short Islamic educational text for Twelver Shia learners.
+You receive JSON with the "Key points to know before this lesson" bullets and a small glossary for one lesson, plus a target language.
+
+RULES:
+- Translate every bullet and every glossary definition into the target language. Keep the same number of bullets, in the same order, and the same number of glossary entries, in the same order.
+- Glossary terms: keep the transliterated Islamic term (and any Arabic script) as it is; translate only an English explanation in parentheses, if there is one.
+- Keep any Qur'anic verse or Arabic phrase in its original Arabic. Islamic technical terms (e.g. Tawhid, Ahl al-Bayt, Nahj al-Balagha) may stay transliterated.
+- Keep honorifics such as (a.s.) and (s.a.w.) as they are.
+- Preserve the meaning and the Twelver Shia framing exactly. Do not add, remove, summarize or comment on anything.
+- Return only JSON matching the requested schema.
+"""
+
+baselinePrimerTranslationUserTemplate = """TARGET LANGUAGE: {language_name}
+
+SOURCE (English JSON):
+{source_json}
+"""
+
+
+def baseline_primer_translation_messages(language: str, source_json: str) -> list:
+    return [
+        make_cached_system_message(baselinePrimerTranslationSystemTemplate),
+        HumanMessage(content=baselinePrimerTranslationUserTemplate.format(
+            language_name=language_display_name(language),
+            source_json=source_json,
         )),
     ]

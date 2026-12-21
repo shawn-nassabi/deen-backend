@@ -25,7 +25,7 @@ router = APIRouter(
 
 
 @router.delete("/me", status_code=204)
-async def delete_my_account(
+def delete_my_account(
     credentials: JWTAuthorizationCredentials = Depends(auth),
     db: Session = Depends(get_db)
 ):

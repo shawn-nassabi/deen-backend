@@ -6,12 +6,17 @@ from ..crud.hikmah_trees import hikmah_tree_crud
 from ..models.hikmah_trees import HikmahTree
 from ..schemas.hikmah_trees import HikmahTreeCreate, HikmahTreeRead, HikmahTreeUpdate
 from services import lesson_translation_service
+from core.auth import auth
+from core.authz import require_admin
 
-router = APIRouter(prefix="/hikmah-trees", tags=["hikmah_trees"])
+# Shared course content: every route needs a valid token (the apps have no
+# signed-out mode); create/update/delete additionally need an admin listed in
+# ADMIN_USER_IDS (see core/authz.py).
+router = APIRouter(prefix="/hikmah-trees", tags=["hikmah_trees"], dependencies=[Depends(auth)])
 
 
 @router.post("", response_model=HikmahTreeRead)
-def create_hikmah_tree(payload: HikmahTreeCreate, db: Session = Depends(get_db)):
+def create_hikmah_tree(payload: HikmahTreeCreate, db: Session = Depends(get_db), _admin: str = Depends(require_admin)):
     return hikmah_tree_crud.create(db, payload)
 
 
@@ -65,7 +70,7 @@ def get_hikmah_tree(
 
 
 @router.patch("/{tree_id}", response_model=HikmahTreeRead)
-def update_hikmah_tree(tree_id: int, payload: HikmahTreeUpdate, db: Session = Depends(get_db)):
+def update_hikmah_tree(tree_id: int, payload: HikmahTreeUpdate, db: Session = Depends(get_db), _admin: str = Depends(require_admin)):
     obj = hikmah_tree_crud.get(db, tree_id)
     if not obj:
         raise HTTPException(404, "Hikmah tree not found")
@@ -73,7 +78,7 @@ def update_hikmah_tree(tree_id: int, payload: HikmahTreeUpdate, db: Session = De
 
 
 @router.delete("/{tree_id}", status_code=204)
-def delete_hikmah_tree(tree_id: int, db: Session = Depends(get_db)):
+def delete_hikmah_tree(tree_id: int, db: Session = Depends(get_db), _admin: str = Depends(require_admin)):
     obj = hikmah_tree_crud.get(db, tree_id)
     if not obj:
         raise HTTPException(404, "Hikmah tree not found")

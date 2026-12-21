@@ -413,6 +413,9 @@ SHIA ISLAMIC PERSPECTIVE:
 - Ensure topic suggestions align with Shia beliefs and scholarship
 - Be aware of sectarian differences when relevant
 
+NOTE LANGUAGE:
+- Notes are internal. Always write "reasoning", "content", "evidence" and "tags" in English, even when the user's text or the interaction is in another language (the app supports several display languages). Translate any quoted user text into English; Islamic terms may stay transliterated.
+
 OUTPUT FORMAT: Generate analysis in JSON format:
 {{
     "should_update_memory": true/false,

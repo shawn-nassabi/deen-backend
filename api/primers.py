@@ -1,13 +1,18 @@
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+import anyio
 import asyncio
 import logging
 import json
+from typing import Annotated
 
-from db.session import get_db
+from db.session import SessionLocal, get_db
 from db.crud.lessons import lesson_crud
 from services.primer_service import PrimerService
+from services.primer_translation_service import get_localized_baseline_primer
+from core.languages import DEFAULT_LANGUAGE, AppLanguage
 from core.auth import auth
 from core.context import correlation_id as correlation_id_ctx
 from core.sentry import bind_sentry_scope
@@ -26,11 +31,31 @@ primers_router = APIRouter(
 )
 
 
+# Sync-DB rule for this router: the sync SQLAlchemy pool (db/session.py) is
+# tiny (2+1) and blocking. Never run a sync DB call directly on the event loop
+# from an ``async def`` handler -- a pool checkout that has to wait blocks the
+# loop, and the sync routes holding the connections can't run their get_db
+# teardown (it is scheduled through the loop), so every request on the worker
+# deadlocks until pool_timeout (30 s). Use a plain ``def`` handler (FastAPI
+# runs it in the threadpool) or ``await run_in_threadpool(...)``.
+
+
 @primers_router.get("/{lesson_id}/baseline", response_model=BaselinePrimerResponse)
-async def get_baseline_primer(
+def get_baseline_primer(
     lesson_id: int,
     credentials: JWTAuthorizationCredentials = Depends(auth),
     db: Session = Depends(get_db),
+    # Annotated form so AppLanguage's validator runs (a `= Query(...)` default
+    # skips it): case-insensitive, unknown value -> 422.
+    language: Annotated[
+        AppLanguage,
+        Query(
+            description="App display language (english, arabic, farsi, urdu, german, "
+            "'bahasa melayu', french; case-insensitive). Defaults to English. Other "
+            "languages get a cached machine translation of the English primer, or the "
+            "English primer if translation is unavailable.",
+        ),
+    ] = DEFAULT_LANGUAGE,
 ):
     """
     Get baseline primer for a lesson.
@@ -53,16 +78,33 @@ async def get_baseline_primer(
             )
             raise HTTPException(status_code=404, detail="Lesson not found")
 
+        # Read everything off the row first: on a translation cache miss the
+        # service closes the session (releasing the pooled connection) before
+        # its LLM call.
+        lesson_row_id = lesson.id
+        updated_at = lesson.baseline_primer_updated_at
+        baseline_bullets = lesson.baseline_primer_bullets or []
+        glossary = lesson.baseline_primer_glossary or {}
+        if language != DEFAULT_LANGUAGE:
+            # Never raises: falls back to the English values on any failure.
+            baseline_bullets, glossary = get_localized_baseline_primer(
+                db,
+                lesson_id=lesson_row_id,
+                bullets=baseline_bullets,
+                glossary=glossary,
+                language=language,
+            )
+
         logger.info(
             "Baseline primer fetched successfully",
-            extra={"correlation_id": corr_id, "lesson_id": lesson_id},
+            extra={"correlation_id": corr_id, "lesson_id": lesson_id, "language": language},
         )
 
         return BaselinePrimerResponse(
-            lesson_id=lesson.id,
-            baseline_bullets=lesson.baseline_primer_bullets or [],
-            glossary=lesson.baseline_primer_glossary or {},
-            updated_at=lesson.baseline_primer_updated_at
+            lesson_id=lesson_row_id,
+            baseline_bullets=baseline_bullets,
+            glossary=glossary,
+            updated_at=updated_at
         )
 
     except HTTPException:
@@ -90,6 +132,7 @@ async def get_personalized_primer(
     - lesson_id: Lesson to generate primer for
     - force_refresh: Optional, bypass cache and regenerate
     - filter: Optional, if True use embeddings-based filtering, if False use all notes (default: False)
+    - language: Optional app display language (default "english"); bullets are generated in it
 
     Returns:
     - personalized_bullets: List of 2-3 personalized prerequisite explanations
@@ -110,12 +153,13 @@ async def get_personalized_primer(
                 "lesson_id": request.lesson_id,
                 "force_refresh": request.force_refresh,
                 "filter": request.filter,
+                "language": request.language,
                 "endpoint": "/primers/personalized",
             },
         )
 
         # Validate lesson exists
-        lesson = lesson_crud.get(db, request.lesson_id)
+        lesson = await run_in_threadpool(lesson_crud.get, db, request.lesson_id)
         if not lesson:
             logger.warning(
                 "Lesson not found",
@@ -128,7 +172,8 @@ async def get_personalized_primer(
             user_id=request.user_id,
             lesson_id=request.lesson_id,
             force_refresh=request.force_refresh,
-            filter=request.filter
+            filter=request.filter,
+            language=request.language,
         )
 
         logger.info(
@@ -173,7 +218,6 @@ async def get_personalized_primer(
 async def stream_personalized_primer(
     request: PersonalizedPrimerRequest,
     credentials: JWTAuthorizationCredentials = Depends(auth),
-    db: Session = Depends(get_db),
 ):
     """
     Stream personalized primer generation in real-time.
@@ -183,6 +227,7 @@ async def stream_personalized_primer(
     - lesson_id: Lesson to generate primer for
     - force_refresh: Optional, bypass cache and regenerate
     - filter: Optional, if True use embeddings-based filtering, if False use all notes (default: False)
+    - language: Optional app display language (default "english"); bullets are generated in it
 
     This endpoint returns Server-Sent Events (SSE) with the following event types:
     - status: Status updates (checking cache, generating, etc.)
@@ -210,6 +255,14 @@ async def stream_personalized_primer(
 
     async def event_generator():
         """Generate SSE events for streaming primer generation"""
+        # The stream owns its own session instead of using Depends(get_db):
+        # in this FastAPI version yield-dependencies are torn down when the
+        # handler returns the StreamingResponse, i.e. BEFORE this generator
+        # runs, so a dependency session would be closed up front and then
+        # silently re-checked-out (and never closed) by the queries below.
+        # PrimerService runs every DB step in the threadpool and releases the
+        # connection before the LLM stream; this finally returns it for good.
+        db = SessionLocal()
         try:
             logger.info(
                 "Starting streaming primer generation",
@@ -219,6 +272,7 @@ async def stream_personalized_primer(
                     "lesson_id": request.lesson_id,
                     "force_refresh": request.force_refresh,
                     "filter": request.filter,
+                    "language": request.language,
                     "endpoint": "/primers/personalized/stream",
                 },
             )
@@ -227,7 +281,7 @@ async def stream_personalized_primer(
             yield f"event: status\ndata: {json.dumps({'message': 'Starting primer generation...'})}\n\n"
 
             # Validate lesson exists
-            lesson = lesson_crud.get(db, request.lesson_id)
+            lesson = await run_in_threadpool(lesson_crud.get, db, request.lesson_id)
             if not lesson:
                 logger.warning(
                     "Lesson not found",
@@ -244,7 +298,8 @@ async def stream_personalized_primer(
                 user_id=request.user_id,
                 lesson_id=request.lesson_id,
                 force_refresh=request.force_refresh,
-                filter=request.filter
+                filter=request.filter,
+                language=request.language,
             ):
                 event_type = event.get("type", "status")
                 event_data = {k: v for k, v in event.items() if k != "type"}
@@ -307,6 +362,12 @@ async def stream_personalized_primer(
             # Send error event
             yield f"event: error\ndata: {json.dumps({'error': 'Internal server error', 'personalized_available': False})}\n\n"
             yield f"event: done\ndata: {json.dumps({'success': False})}\n\n"
+
+        finally:
+            # Shielded so the connection is still returned when the client
+            # disconnects (the generator is being cancelled at this point).
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(db.close)
 
     return StreamingResponse(
         event_generator(),
