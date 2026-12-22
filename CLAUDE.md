@@ -144,7 +144,16 @@ Input-token cost on the agentic path was cut ~56%/turn (details: `documentation/
 # Token bench (requires server started with TOKEN_BENCH_DEBUG=1)
 python scripts/token_bench.py --label <name>                 # 32-entry golden set -> documentation/token_baseline.md
 python scripts/token_bench.py --judge phase-4 <name>         # blind A/B answer-quality judge between two runs
+python scripts/token_bench.py --label <name> --effort-level quick   # DEE-61: bench quick vs high
 ```
+
+### Effort level (DEE-61)
+
+`/chat/stream/agentic` and `/chat/agentic` accept an optional top-level `effort_level`: `high` (default, today's behaviour) or `quick` (API contract: `documentation/DEE-61-effort-level.md`). Normalised in `core/effort_level.py` (UI labels like "Quick response" accepted; anything else is a 422), carried on `AgentConfig.effort_level` (an `effort_level` nested in `config` is dropped in `api/chat.py`).
+
+- **What quick changes (non-fiqh only):** planner + non-fiqh generator run Sonnet 5.5 at `QUICK_SONNET_5_5_EFFORT` (default `medium`; `low` is rejected); at most 2 planner LLM calls and the agent stops after the first retrieval round (`_agent_node` short-circuits without an LLM call once documents exist); default/clamp doc counts Shia 3, Sunni 1, Quran/Tafsir 2; a one-line planner hint and a short-answer directive (`QUICK_ANSWER_DIRECTIVE`, ~150 words) in the dynamic human messages; generator `max_tokens` backstop 2000. The deterministic `fallback_retrieval` node also uses the quick Shia count, and a quick turn whose 2 planner calls went on translate/enhance routes to it instead of ending on the canned no-evidence message.
+- **Fiqh is exempt:** once classified fiqh the FAIR-RAG path runs exactly as today. Non-fiqh code reads the level only through `effective_effort_level(state, requested)`; the fiqh nodes never read it.
+- **Invariants:** quick text goes only into dynamic messages (never `AGENT_SYSTEM_PROMPT`, tool docstrings or `_GENERATOR_STATIC`); model effort never below `medium`; the default (`high`) path makes byte-identical LLM requests, tool calls and SSE output — new keyword arguments are passed only when quick. Tests: `tests/test_dee61_effort_level.py`.
 
 ### Fiqh subsystem (FAIR-RAG)
 

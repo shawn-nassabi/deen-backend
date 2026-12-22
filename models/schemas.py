@@ -1,7 +1,8 @@
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Literal, Optional, Dict, Any, List
 from datetime import datetime
 
+from core.effort_level import normalize_effort_level
 from core.languages import DEFAULT_LANGUAGE, AppLanguage
 
 
@@ -10,6 +11,15 @@ class ChatRequest(BaseModel):
     session_id: str
     language: str
     config: Optional[Dict[str, Any]] = None  # Optional agent configuration for agentic endpoint
+    # DEE-61: per-request answer effort for the agentic endpoints, "high"
+    # (default, today's behaviour) or "quick". Always "high"/"quick" after
+    # validation; invalid values are a 422. The legacy /chat/ routes ignore it.
+    effort_level: Optional[str] = Field(default=None, validate_default=True)
+
+    @field_validator("effort_level", mode="before")
+    @classmethod
+    def _validate_effort_level(cls, value: Any) -> str:
+        return normalize_effort_level(value)
 
 
 class ElaborationRequest(BaseModel):
