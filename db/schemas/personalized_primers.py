@@ -8,6 +8,7 @@ class PersonalizedPrimerBase(BaseModel):
     user_id: str
     lesson_id: int
     personalized_bullets: List[str]
+    language: str = "english"  # DEE-63
 
 
 class PersonalizedPrimerCreate(PersonalizedPrimerBase):

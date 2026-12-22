@@ -70,6 +70,7 @@ def _build_elaboration_messages(
     lesson_name: str,
     lesson_summary: str,
     retrieved_docs: list,
+    language: str = "english",
 ) -> list:
     references = utils.compact_format_references(retrieved_docs=retrieved_docs)
     return prompt_templates.hikmah_elaboration_messages(
@@ -79,6 +80,7 @@ def _build_elaboration_messages(
         lesson_name=lesson_name,
         lesson_summary=lesson_summary,
         references=references,
+        language=language,
     )
 
 
@@ -151,6 +153,7 @@ async def agenerate_elaboration_response_stream(
     lesson_summary: str,
     retrieved_docs: list,
     user_id: Optional[str] = None,
+    language: str = "english",
 ):
     """Native async generator. Uses `chain.astream` so the worker can serve
     other concurrent SSE streams while this one waits on Anthropic tokens.
@@ -166,11 +169,15 @@ async def agenerate_elaboration_response_stream(
             "lesson_summary_len": len(lesson_summary or ""),
             "hikmah_tree_name": hikmah_tree_name,
             "lesson_name": lesson_name,
+            "language": language,
         },
     )
     chat_model = chat_models.get_generator_model()
+    # DEE-63: the answer language instruction goes in the human message
+    # (non-English only); memory notes stay English (see the memory agent prompt).
     messages = _build_elaboration_messages(
-        selected_text, context_text, hikmah_tree_name, lesson_name, lesson_summary, retrieved_docs
+        selected_text, context_text, hikmah_tree_name, lesson_name, lesson_summary, retrieved_docs,
+        language=language,
     )
 
     collector = StreamTextCollector()

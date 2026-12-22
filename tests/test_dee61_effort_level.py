@@ -828,3 +828,78 @@ def test_fiqh_subgraph_input_identical_for_high_and_quick(monkeypatch):
 
     assert inputs[0] == inputs[1]
     assert results[0] == results[1]
+
+
+# ---------------------------------------------------------------------------
+# Quick mode + fallback retrieval (planner ends without retrieving)
+# ---------------------------------------------------------------------------
+
+
+def _stub_fallback_modules(monkeypatch) -> Dict[str, list]:
+    """The fallback node calls the real enhance / Shia retrieval tools, which
+    delegate to these module functions."""
+    calls: Dict[str, list] = {"enhance": [], "retrieve": []}
+
+    async def _enhance(query, session_id=None):
+        calls["enhance"].append(query)
+        return query + " (resolved)"
+
+    async def _retrieve_shia(query, no_of_docs):
+        calls["retrieve"].append((query, no_of_docs))
+        return [_doc(i) for i in range(no_of_docs)]
+
+    monkeypatch.setattr("modules.enhancement.enhancer.aenhance_query", _enhance)
+    monkeypatch.setattr("modules.retrieval.retriever.aretrieve_shia_documents", _retrieve_shia)
+    return calls
+
+
+@pytest.mark.parametrize("level,expected", [("quick", 3), ("high", 5)])
+def test_fallback_retrieval_uses_effort_level_doc_count(monkeypatch, level, expected):
+    calls = _stub_fallback_modules(monkeypatch)
+    agent = _agent(monkeypatch, effort_level=level)
+    state = _state(agent)
+    out = asyncio.run(agent._fallback_retrieval_node(state))
+    assert [n for _query, n in calls["retrieve"]] == [expected]
+    assert len(out["retrieved_docs"]) == expected
+
+
+def _translate_then_enhance(i: int) -> AIMessage:
+    # A planner that spends both quick calls before retrieving anything.
+    if i == 1:
+        return AIMessage(
+            content="",
+            tool_calls=[{"name": "translate_to_english_tool", "args": {"text": "sabr kya hai"}, "id": "t-1"}],
+        )
+    if i == 2:
+        return AIMessage(
+            content="",
+            tool_calls=[{"name": "enhance_query_tool", "args": {"query": "What is patience?"}, "id": "e-1"}],
+        )
+    return _always_retrieve(i)
+
+
+def test_quick_budget_spent_before_retrieval_falls_back_to_grounded_retrieval(monkeypatch):
+    calls = _stub_fallback_modules(monkeypatch)
+    planner_calls, tool_log, final = asyncio.run(
+        _run_graph("quick", monkeypatch, _translate_then_enhance, query="sabr kya hai")
+    )
+    # Two planner calls only; the third visit makes no LLM call.
+    assert len(planner_calls) == 2
+    assert [t[0] for t in tool_log] == ["translate", "enhance"]
+    # The deterministic fallback retrieved at the quick Shia count ...
+    assert [n for _query, n in calls["retrieve"]] == [3]
+    assert len(final["retrieved_docs"]) == 3
+    # ... so the turn is grounded and ends without the max-iterations error.
+    assert not any("Max iterations" in e for e in final.get("errors", []))
+    assert not final.get("should_end")
+
+
+def test_high_translate_enhance_retrieve_is_unchanged(monkeypatch):
+    calls = _stub_fallback_modules(monkeypatch)
+    planner_calls, tool_log, _final = asyncio.run(
+        _run_graph("high", monkeypatch, _translate_then_enhance, query="sabr kya hai")
+    )
+    # High keeps its 3-call budget: the planner itself retrieves on call 3.
+    assert len(planner_calls) == 3
+    assert [t[0] for t in tool_log] == ["translate", "enhance", "shia"]
+    assert calls["retrieve"] == []

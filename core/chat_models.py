@@ -181,6 +181,18 @@ def get_enhancer_model():
     return _build_model(SMALL_LLM, 1024)
 
 
+def get_multilingual_small_model():
+    """Returns ChatAnthropic (SMALL_LLM) for non-English primer output (DEE-63):
+    baseline-primer translation and personalized primers in an app language.
+
+    Same model and settings as get_enhancer_model, but max_tokens 4096: Arabic,
+    Farsi and Urdu text takes several times the tokens of the English, and a
+    truncated JSON reply would be thrown away.
+    """
+    from core.config import SMALL_LLM
+    return _build_model(SMALL_LLM, 4096)
+
+
 def get_classifier_model():
     """Returns ChatAnthropic for fiqh classification and decomposition (short outputs)."""
     from core.config import LARGE_LLM
