@@ -7,7 +7,7 @@ from ..crud.user_progress import user_progress_crud
 from ..models.user_progress import UserProgress
 from ..schemas.user_progress import UserProgressCreate, UserProgressRead, UserProgressUpdate
 from core.auth import auth
-from core.authz import current_user_id
+from core.authz import current_user_id, forbid_other_user
 
 # Per-user data: every route needs a valid token and only ever touches the
 # caller's own rows (`user_id` == token `sub`). A client-supplied user_id that
@@ -15,9 +15,7 @@ from core.authz import current_user_id
 router = APIRouter(prefix="/user-progress", tags=["user_progress"], dependencies=[Depends(auth)])
 
 
-def _forbid_other_user(requested_user_id: Optional[str], caller_id: str) -> None:
-    if requested_user_id is not None and requested_user_id != caller_id:
-        raise HTTPException(HTTP_403_FORBIDDEN, "Cannot access another user's progress")
+OTHER_USER_DETAIL = "Cannot access another user's progress"
 
 
 def _get_owned_or_error(db: Session, progress_id: int, caller_id: str) -> UserProgress:
@@ -25,7 +23,7 @@ def _get_owned_or_error(db: Session, progress_id: int, caller_id: str) -> UserPr
     if not obj:
         raise HTTPException(404, "User progress not found")
     if obj.user_id != caller_id:
-        raise HTTPException(HTTP_403_FORBIDDEN, "Cannot access another user's progress")
+        raise HTTPException(HTTP_403_FORBIDDEN, OTHER_USER_DETAIL)
     return obj
 
 
@@ -35,7 +33,7 @@ def create_user_progress(
     db: Session = Depends(get_db),
     caller_id: str = Depends(current_user_id),
 ):
-    _forbid_other_user(payload.user_id, caller_id)
+    forbid_other_user(payload.user_id, caller_id, OTHER_USER_DETAIL)
     return user_progress_crud.create(db, payload)
 
 @router.get("", response_model=List[UserProgressRead])
@@ -50,7 +48,7 @@ def list_user_progress(
 ):
     # `user_id` stays accepted for client compatibility but must be the caller;
     # the filter below is always the caller, never the client value.
-    _forbid_other_user(user_id, caller_id)
+    forbid_other_user(user_id, caller_id, OTHER_USER_DETAIL)
     q = db.query(UserProgress).filter(UserProgress.user_id == caller_id)
     if lesson_id is not None:
         q = q.filter(UserProgress.lesson_id == lesson_id)
@@ -75,7 +73,7 @@ def update_user_progress(
     caller_id: str = Depends(current_user_id),
 ):
     obj = _get_owned_or_error(db, progress_id, caller_id)
-    _forbid_other_user(payload.user_id, caller_id)  # no reassigning rows to another user
+    forbid_other_user(payload.user_id, caller_id, OTHER_USER_DETAIL)  # no reassigning rows to another user
     return user_progress_crud.update(db, obj, payload)
 
 @router.delete("/{progress_id}", status_code=204)

@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from core import pipeline
 from core.auth import auth
-from core.authz import require_admin
+from core.authz import current_user_id, forbid_other_user, require_admin
 from core.context import correlation_id as correlation_id_ctx
 from core.logging_config import setup_logging
 from core.sentry import bind_sentry_scope
@@ -42,7 +42,7 @@ hikmah_router = APIRouter(
 @hikmah_router.post("/elaborate/stream")
 async def chat_pipeline_stream_ep(
     request: ElaborationRequest,
-    credentials: JWTAuthorizationCredentials = Depends(auth),
+    caller_id: str = Depends(current_user_id),
 ):
     """
     Streaming endpoint to get explanation on selected text in a hikam tree lesson.
@@ -53,19 +53,23 @@ async def chat_pipeline_stream_ep(
         "hikmah_tree_name": "Hikam of Imam Ali",
         "lesson_name": "Justice and Fairness",
         "lesson_summary": "A brief summary of the lesson",
-        "user_id": "user123",  // Optional: For memory agent to take notes
+        "user_id": "user123",  // Optional: the caller's own id (else 403), for the memory agent to take notes
         "language": "arabic"   // Optional (DEE-63): answer language, default "english"
       }
     """
 
+    forbid_other_user(request.user_id, caller_id)
+    # Omitted means "take no memory notes" for this request.
+    notes_user_id = caller_id if request.user_id is not None else None
+
     corr_id = correlation_id_ctx.get()
-    bind_sentry_scope(corr_id, "/hikmah/elaborate/stream", user_id=request.user_id)
+    bind_sentry_scope(corr_id, "/hikmah/elaborate/stream", user_id=caller_id)
     try:
         logger.info(
             "Hikmah elaboration request received",
             extra={
                 "correlation_id": corr_id,
-                "user_id": request.user_id,
+                "user_id": caller_id,
                 "selected_text_len": len(request.selected_text or ""),
                 "selected_text_preview": (request.selected_text or "")[:120],
                 "context_text_len": len(request.context_text or ""),
@@ -84,14 +88,14 @@ async def chat_pipeline_stream_ep(
             hikmah_tree_name=request.hikmah_tree_name,
             lesson_name=request.lesson_name,
             lesson_summary=request.lesson_summary,
-            user_id=request.user_id,  # Pass user_id to pipeline for memory integration
+            user_id=notes_user_id,
             language=request.language,
         )
     except Exception as e:
         logger.error(
             "Unhandled error in /hikmah/elaborate/stream",
             exc_info=True,
-            extra={"correlation_id": corr_id, "user_id": request.user_id},
+            extra={"correlation_id": corr_id, "user_id": caller_id},
         )
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
@@ -133,16 +137,18 @@ async def submit_page_quiz_answer(
     lesson_content_id: int,
     request: SubmitLessonPageQuizAnswerRequest,
     background_tasks: BackgroundTasks,
-    credentials: JWTAuthorizationCredentials = Depends(auth),
+    caller_id: str = Depends(current_user_id),
 ):
     """
     Fire-and-forget quiz answer submission endpoint.
     Returns immediately; processing is done asynchronously in the background.
+    `user_id` must be the caller's own id; any other value is a 403.
     """
+    forbid_other_user(request.user_id, caller_id)
     background_tasks.add_task(
         process_quiz_submission_background,
         lesson_content_id,
-        request.user_id,
+        caller_id,
         request.question_id,
         request.selected_choice_id,
         request.answered_at,

@@ -23,10 +23,9 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
-import sys
-import types
 from types import SimpleNamespace
 from typing import Any, Dict, List
+from unittest.mock import patch
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
@@ -46,6 +45,7 @@ from core.effort_level import (
     effective_effort_level,
     normalize_effort_level,
 )
+from models.JWTBearer import JWTAuthorizationCredentials
 from models.schemas import ChatRequest
 
 
@@ -120,24 +120,16 @@ def test_agent_config_effort_level_default_and_validation():
 
 
 # ---------------------------------------------------------------------------
-# api/chat.py (imported with core.auth stubbed: the real module fetches JWKS
-# over the network at import time)
+# api/chat.py (core.auth fetches JWKS over the network at import time, so that
+# request is stubbed)
 # ---------------------------------------------------------------------------
 
 
 @pytest.fixture
-def chat_api(monkeypatch):
-    fake_auth = types.ModuleType("core.auth")
-
-    async def _auth():
-        return None
-
-    fake_auth.auth = _auth
-    monkeypatch.setitem(sys.modules, "core.auth", fake_auth)
-    monkeypatch.delitem(sys.modules, "api.chat", raising=False)
-    module = importlib.import_module("api.chat")
-    yield module
-    sys.modules.pop("api.chat", None)
+def chat_api():
+    with patch("requests.get") as jwks_get:
+        jwks_get.return_value.json.return_value = {"keys": []}
+        return importlib.import_module("api.chat")
 
 
 def _build(chat_api, config_dict, level):
@@ -197,7 +189,9 @@ def _route_client(chat_api, monkeypatch, captured):
     async def _noop():
         return None
 
-    app.dependency_overrides[chat_api.auth] = _noop
+    app.dependency_overrides[chat_api.auth] = lambda: JWTAuthorizationCredentials(
+        jwt_token="t", header={}, claims={"sub": "u1"}, signature="s", message="m"
+    )
     app.dependency_overrides[enforce_chat_rate_limit] = _noop
     return TestClient(app)
 

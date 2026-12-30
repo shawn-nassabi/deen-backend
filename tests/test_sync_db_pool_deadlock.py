@@ -48,6 +48,7 @@ import db.routers.lessons as lessons_router  # noqa: E402
 import services.primer_service as primer_service_module  # noqa: E402
 from db.crud.lessons import lesson_crud  # noqa: E402
 from db.session import get_db  # noqa: E402
+from models.JWTBearer import JWTAuthorizationCredentials  # noqa: E402
 from services.primer_service import PrimerService  # noqa: E402
 
 
@@ -194,7 +195,9 @@ def harness():
     app.include_router(primers_api.primers_router)
     app.include_router(lessons_router.router)
     app.dependency_overrides[get_db] = fake_get_db
-    app.dependency_overrides[auth] = lambda: None
+    app.dependency_overrides[auth] = lambda: JWTAuthorizationCredentials(
+        jwt_token="t", header={}, claims={"sub": "u1"}, signature="s", message="m"
+    )
 
     with patch.object(lesson_crud, "get", side_effect=fake_lesson_get), \
          patch.object(lessons_router.lesson_translation_service, "apply_translations",
