@@ -9,6 +9,7 @@ Complete reference for all API endpoints in the Deen backend.
 - [Chat Endpoints](#chat-endpoints)
 - [Reference Lookup](#reference-lookup)
 - [Hikmah Trees](#hikmah-trees)
+- [Daily Quiz](#daily-quiz)
 - [Account Management](#account-management)
 - [Memory Admin](#memory-admin)
 - [Learning Platform CRUD](#learning-platform-crud)
@@ -306,6 +307,79 @@ Get content blocks for a lesson.
 ]
 ```
 
+## Daily Quiz
+
+One question per calendar date, the same for every user. `local_date` is the date on the user's device and must currently be the date somewhere in the world (UTC-12 to UTC+14). The user always comes from the token.
+
+### GET /daily-quiz/today
+
+The question for a date, with the caller's answer and streak.
+
+**Authentication**: Required
+
+**Query Parameters**:
+- `local_date` (required): `YYYY-MM-DD`
+- `language` (optional): `english` (default), `arabic`, `farsi`, `urdu`, `german`, `bahasa melayu` or `french`. Text without a translation is returned in English.
+
+**Response**:
+```json
+{
+  "quiz_date": "2026-12-31",
+  "question_id": 12,
+  "question": "Allah parted the sea for which prophet?",
+  "options": [
+    {"letter": "A", "text": "Prophet Isa"},
+    {"letter": "B", "text": "Prophet Nuh"},
+    {"letter": "C", "text": "Prophet Musa"},
+    {"letter": "D", "text": "Prophet Ibrahim"}
+  ],
+  "source": "Quran 26:63",
+  "answer": null,
+  "streak": {"count": 3, "answered_today": false}
+}
+```
+
+- `answer` is `null` until the caller has answered that date; the correct letter and the explanation are not sent before then. `source` is always sent.
+- `streak.count` is the number of consecutive answered dates ending at `local_date`, or at the day before if `local_date` is unanswered. Right and wrong answers both count.
+
+---
+
+### POST /daily-quiz/answer
+
+Answer the question for a date.
+
+**Authentication**: Required
+
+**Request Body**:
+```json
+{
+  "local_date": "2026-12-31",
+  "question_id": 12,
+  "selected": "B",
+  "language": "english"
+}
+```
+
+`language` is optional, as above.
+
+**Response**: `200`, the same shape as `GET /daily-quiz/today` with `streak` updated and `answer` filled in:
+```json
+{
+  "selected": "B",
+  "correct": "C",
+  "is_correct": false,
+  "explanation": "Allah inspired Musa to strike the sea with his staff, and it parted."
+}
+```
+
+The first answer for a date is final. Repeating the request, even with another letter, returns the stored result with `200`.
+
+**Errors** (both endpoints unless noted):
+- `403`: missing or invalid token
+- `409` (POST only): `question_id` is not the question for `local_date`
+- `422`: `local_date` is not the current date anywhere, or an unknown `language` or `selected`
+- `503`: no questions have been seeded
+
 ## Account Management
 
 ### GET /account/me
@@ -337,7 +411,7 @@ Delete authenticated user's account.
 **Authentication**: Required
 
 **Description**: Deletes:
-1. All user data from database (progress, memory, etc.)
+1. All user data from database (progress, memory, daily quiz answers, etc.)
 2. Redis session data
 3. User from AWS Cognito
 
@@ -551,8 +625,10 @@ List all registered routes (debugging).
 - `400`: Bad Request (invalid input)
 - `403`: Forbidden (missing, invalid or expired token, or not allowed for this caller)
 - `404`: Not Found
+- `409`: Conflict (daily quiz: not the question for that date)
 - `422`: Unprocessable Entity (validation error)
 - `500`: Internal Server Error
+- `503`: Service Unavailable (daily quiz: not seeded)
 
 ### Example Error Responses
 

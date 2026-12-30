@@ -7,6 +7,7 @@ This is the backend service for the **Deen AI platform**, built with **FastAPI**
 - **AI Chatbot** - Conversational AI with RAG pipeline for Islamic Q&A
 - **Reference Lookup** - Semantic search across Islamic texts (Shia & Sunni sources)
 - **Hikmah Trees** - AI-powered courses and lessons with interactive elaboration
+- **Daily Quiz** - A question of the day in seven languages, with streaks
 - **Universal Memory Agent** - Intelligent system that learns from user interactions
 - **Streaming Responses** - Real-time AI response streaming for better UX
 - **Multi-language Support** - Translation capabilities for global accessibility
@@ -226,7 +227,7 @@ The migration shipped across phases DEE-39 through DEE-46. Concurrency benchmark
 | 7 | DEE-46 | Automated verification gates (`tests/test_async_concurrency_full.py`, `test_sse_event_order_snapshot.py`, `test_sentry_async_propagation.py`); opt-in real-Anthropic perf gate |
 
 What's still synchronous (deliberately):
-- Routers other than `chat.*` — primer, lessons, hikmah, onboarding, account, memory_admin — keep `Depends(get_db)`. Each migrates atomically in its own DEE-45 follow-up sub-issue.
+- Routers other than `chat.*` and `daily_quiz` — primer, lessons, hikmah, onboarding, account, memory_admin — keep `Depends(get_db)`. Each migrates atomically in its own DEE-45 follow-up sub-issue.
 - Alembic migrations stay on the sync engine (recommended; SQLAlchemy async migrations are still rough).
 
 ### Token-cost architecture (DEE-60 — closed)
@@ -402,6 +403,38 @@ Features:
 - View consolidation history
 
 See [Memory Agent Documentation](documentation/MEMORY_AGENT.md) for details.
+
+### Daily Quiz
+
+The app's question of the day, the user's answer and their streak. Both endpoints need a token, and the user always comes from it:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /daily-quiz/today?local_date=YYYY-MM-DD&language=arabic` | The date's question, the caller's answer (null until they answer) and streak |
+| `POST /daily-quiz/answer` | Answer it; the first answer for a date is final |
+
+`local_date` is the date on the user's device. Request and response details are in the [API Reference](documentation/API_REFERENCE.md#daily-quiz).
+
+**Seeding.** Until the questions are seeded both endpoints return 503. After `alembic upgrade head`:
+
+```bash
+python scripts/seed_daily_quiz.py                              # dry run: validate the files, show what would change
+python scripts/seed_daily_quiz.py --apply                      # write questions and translations, schedule the next 28 days
+python scripts/seed_daily_quiz.py --apply --schedule-days 90   # schedule further ahead
+
+# On the server, after building the image
+docker compose run --rm api python scripts/seed_daily_quiz.py --apply
+```
+
+The script writes to the database in your `DB_*` settings and prints that host first; check it before using `--apply`. It is safe to re-run: with no edits it only adds missing dates, and a date that has a question never changes. Dates past the end of the schedule get a random active question on their first request.
+
+**Editing a question.** The content is in `scripts/daily_quiz/`:
+
+1. Change the English in `questions.json`. Keep the `key`: it identifies the question.
+2. Make the same change in all six files in `translations/`, under the same `key`. The script cannot tell that a translation is out of date.
+3. Run the script without `--apply`, check the output, then run it with `--apply`.
+
+To add a question, add it to `questions.json` with a new `key` and to the six translation files; a missing translation is a warning and the app shows English. To retire one, set `"active": false`: it gets no new dates but keeps the ones it has. Removing it from the file does not remove or deactivate it.
 
 ### Embedding Backfill
 
@@ -695,6 +728,13 @@ pytest tests/test_fiqh_*.py -q                     # fiqh subsystem
 pytest tests/test_agentic_streaming_sse.py -v -s   # full agentic SSE replay
 ```
 
+The daily quiz also has Postgres tests (migration, seeding, concurrent requests). They run only when `DAILY_QUIZ_TEST_DATABASE_URL` names an empty throwaway database on localhost, never on your `DB_*` settings:
+
+```bash
+DAILY_QUIZ_TEST_DATABASE_URL=postgresql://user:pass@127.0.0.1:5432/quiz_test \
+    pytest tests/db/test_daily_quiz_db.py -q
+```
+
 ### DEE-46 verification gates
 
 These three files are the closing automated gate suite for the DEE-36 async migration. They run as part of the default `pytest tests` sweep — included here for visibility into what each one guards.
@@ -805,6 +845,7 @@ deen-backend/
 ├── api/                                  # FastAPI route handlers (thin, async)
 │   ├── account.py                       # /account
 │   ├── chat.py                          # /chat/* (uses Depends(get_db_async), DEE-45)
+│   ├── daily_quiz.py                    # /daily-quiz (async DB)
 │   ├── feedback.py                      # /feedback
 │   ├── hikmah.py                        # /hikmah/* (async pipeline calls, DEE-44)
 │   ├── memory_admin.py                  # /admin/memory
@@ -845,7 +886,7 @@ deen-backend/
 │   ├── config.py                        # Pydantic Settings (DB_USER/DB_HOST/...)
 │   ├── models/                          # 13 SQLAlchemy models
 │   ├── schemas/                         # Pydantic request/response schemas
-│   ├── repositories/                    # Data-access layer (memory profiles/events)
+│   ├── repositories/                    # Data-access layer (memory profiles/events, daily quiz)
 │   ├── routers/                         # CRUD routers (lessons, users, etc.) — sync
 │   └── crud/                            # Generic CRUDBase + per-model helpers
 ├── services/                             # Business services
@@ -855,11 +896,14 @@ deen-backend/
 │   ├── embedding_service.py             # User memory note embedding generation
 │   ├── primer_service.py                # Personalized primer generation
 │   ├── hikmah_quiz_service.py           # Hikmah elaboration + quiz logic
+│   ├── daily_quiz_service.py            # Question of the day: schedule, answers, streaks
 │   └── account_service.py               # Account management
 ├── scripts/                              # Operational + ingestion scripts
 │   ├── ingest_fiqh.py                   # Sistani PDF -> Pinecone fiqh indices
 │   │                                     # Use --encoder-only for local-only encoder regen
 │   ├── loadtest_agentic.py              # Concurrency loadtest CLI (drives DEE-46 gates)
+│   ├── daily_quiz/                      # Daily quiz questions + translations (JSON)
+│   ├── seed_daily_quiz.py               # Write them to the database + schedule dates
 │   └── reembed_pgvector.py              # Backfill pgvector embeddings
 ├── tests/
 │   ├── conftest.py                      # Test env defaults

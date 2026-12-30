@@ -36,6 +36,7 @@ uvicorn main:app --port 8080 --reload --host 0.0.0.0
 pytest tests -q                             # primary suite (skips tests/db and -m real_llm by default)
 pytest tests/db -q                          # DB compatibility (requires reachable Postgres)
 pytest tests/test_fiqh_*.py -q              # FAIR-RAG fiqh subsystem tests
+DAILY_QUIZ_TEST_DATABASE_URL=postgresql://user:pass@127.0.0.1:5432/quiz_test pytest tests/db/test_daily_quiz_db.py -q   # daily quiz on an empty throwaway localhost Postgres; skipped when unset
 python agent_tests/test_memory_agent.py     # memory agent integration
 pytest tests/test_agentic_streaming_sse.py -v -s
 pytest tests/ -m real_llm -q                # opt-in: hits real Anthropic + Pinecone + Supabase
@@ -63,6 +64,12 @@ python scripts/translate_lessons.py --audit --delete-invalid   # delete invalid 
 # Every translation is validated before upsert; invalid output is retried (MAX_TRANSLATION_ATTEMPTS) then skipped + logged, never stored.
 # Note: run `alembic upgrade head` once (creates the lesson_translations table) before this script's writes will succeed.
 # Qur'an-preservation relies solely on the hardened system prompt (no reliable per-row Quran marker exists in lesson_content -- see db/models/lesson_translations.py docstring). Sample-review translated content_body/explanation fields for embedded Qur'anic verses before enabling any language in production, per dee63-translation-review-workflow.
+
+# Daily quiz content (scripts/daily_quiz/questions.json + translations/*.json -> DB; prints the target host first)
+python scripts/seed_daily_quiz.py                    # dry run (default): validate the files, show what would change
+python scripts/seed_daily_quiz.py --apply            # upsert questions + translations, give the next 28 dates a question (--schedule-days N)
+# To change a question, edit the English AND all six translation files under the same key, then re-run. Allocated dates never change.
+# Needs `alembic upgrade head` first; until it is seeded /daily-quiz/* returns 503.
 
 # Docker
 docker compose build --no-cache && docker compose up -d
@@ -98,6 +105,8 @@ The AI pipeline flows: HTTP request → `api/` → `core/pipeline_langgraph.py` 
 | `GET /primers`                           | Personalized primer retrieval                  |
 | `POST /onboarding`, `GET /onboarding/me` | User onboarding profile                        |
 | `POST /feedback`                         | User feedback capture                          |
+| `GET /daily-quiz/today`                  | Question of the day, own answer and streak     |
+| `POST /daily-quiz/answer`                | Answer it (the first answer is final)          |
 | `GET /admin/memory`                      | Memory admin dashboard                         |
 
 ### Key environment variables
@@ -183,7 +192,7 @@ The streaming hot path is end-to-end async; see `documentation/async_baseline.md
 - LLM modules + Pinecone retrieval are natively async — `aclassify_*`, `aenhance_query`, `atranslate_*`, `PineconeAsyncio.asimilarity_search_with_score` (DEE-42).
 - Redis chat history uses `AsyncRedisChatMessageHistory` from `core/memory.py` (DEE-43).
 - Fiqh subgraph and `/references`, `/hikmah/elaborate` routes are natively async (DEE-44).
-- Chat persistence runs on `asyncpg` + `AsyncSession` (DEE-45). The chat router uses `Depends(get_db_async)` from `db/async_session.py`; other routers (primer, lessons, hikmah, etc.) stay on sync `Depends(get_db)` and migrate in follow-up sub-issues.
+- Chat persistence runs on `asyncpg` + `AsyncSession` (DEE-45). The chat and daily quiz routers use `Depends(get_db_async)` from `db/async_session.py`; other routers (primer, lessons, hikmah, etc.) stay on sync `Depends(get_db)` and migrate in follow-up sub-issues.
 - Final automated gate suite landed in DEE-46: concurrency p95 ≥3× phase-0 baseline (`tests/test_async_concurrency_full.py`), SSE event-order snapshots via syrupy (`tests/test_sse_event_order_snapshot.py`), per-coroutine Sentry scope isolation under asyncio (`tests/test_sentry_async_propagation.py`), plus the opt-in real-Anthropic perf suite (`tests/test_real_llm_perf.py`, marker `-m real_llm`).
 
 ### Memory system
@@ -503,7 +512,7 @@ An enhancement to the Deen Islamic education platform's chatbot agent that enabl
 - **Agentic pipeline streaming** (`chat_pipeline_streaming_agentic`) is fully async: `async for event in agent.astream(...)`, returns `StreamingResponse` with an `AsyncGenerator`.
 - **LangGraph graph execution** uses `compiled_graph.astream()` (async) and `compiled_graph.ainvoke()` (async). The legacy sync `compiled_graph.invoke()` path is retained for the legacy pipeline only.
 - **LLM calls inside graph nodes** are async (`.ainvoke()`, `.astream()`). The streaming token loop in `pipeline_langgraph.py` uses `chain.astream()` inside an `async def` generator (DEE-40).
-- **Database access** is split (DEE-45): the chat router runs on `asyncpg` + `AsyncSession` via `db/async_session.py` (`Depends(get_db_async)`); all other routers still use sync SQLAlchemy via `db/session.py` (`Depends(get_db)`, `psycopg2` driver). Both engines target the same Supabase database — they're built from the same `db/config.py` settings, just different drivers. Per-router migrations to async DB are tracked in DEE-45 follow-up sub-issues.
+- **Database access** is split (DEE-45): the chat and daily quiz routers run on `asyncpg` + `AsyncSession` via `db/async_session.py` (`Depends(get_db_async)`); all other routers still use sync SQLAlchemy via `db/session.py` (`Depends(get_db)`, `psycopg2` driver). Both engines target the same Supabase database — they're built from the same `db/config.py` settings, just different drivers. Per-router migrations to async DB are tracked in DEE-45 follow-up sub-issues.
 - **Redis** is accessed asynchronously via the in-house `AsyncRedisChatMessageHistory` wrapper backed by `redis.asyncio` (DEE-43); the sync `RedisChatMessageHistory` from `langchain_community` is kept only for legacy code paths.
 
 ## Early Exit Conditions
