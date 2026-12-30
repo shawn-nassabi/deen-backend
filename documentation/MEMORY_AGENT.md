@@ -617,8 +617,6 @@ Interactive web UI for developers to inspect and debug the memory system.
 
 **Access**: `http://localhost:8000/admin/memory/dashboard`. All of `/admin/memory/*` needs an admin listed in `ADMIN_USER_IDS` (for local development: `dev-user-001`).
 
-**No Authentication Required** - It's a developer tool
-
 ### Features
 
 #### 1. User Lookup
