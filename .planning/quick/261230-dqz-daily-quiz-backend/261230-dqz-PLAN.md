@@ -53,10 +53,12 @@ The correct letter and the explanation never appear in any response before that.
     (CHECK), is_correct, answered_at; UNIQUE (user_id, quiz_date).
   - Enable row level security with no policies on all four, so the answers can only
     be read through the backend. It connects as the table owner, which bypasses RLS.
-- **Schedule**: a date's question never changes once allocated. Read first; only when the date
-  is missing, take a transaction-level advisory lock, re-check, and pick the active question
-  with the oldest latest `quiz_date` (never used first), ties by id. The lock matters because
-  two or three calendar dates are live at once worldwide.
+- **Schedule**: a date's question never changes once allocated, even if the question is later
+  deactivated. The seed script allocates dates ahead, least recently used active question
+  first. If a requested date has none, the API picks a random active question (Shawn's rule)
+  and saves it as that date's row with ON CONFLICT DO NOTHING, then reads the row back, so
+  simultaneous first requests agree. The random pick avoids the questions of the day before
+  and the day after when another active question exists.
 - **Correctness in responses** is computed from the current `correct_letter`, so `correct` and
   `is_correct` never disagree; the stored `is_correct` is the record at answer time.
 - **Streak**: consecutive answered dates ending at `local_date`, or at the day before if
@@ -70,7 +72,7 @@ The correct letter and the explanation never appear in any response before that.
 - **Seeding**: `scripts/seed_daily_quiz.py`. Dry run by default; `--apply` writes in one
   transaction. Upserts by `key`, so editing the JSON and re-running updates the text.
   Questions missing from the file are reported, never deleted. `--schedule-days N` (default
-  28) allocates missing dates from today (UTC) with the same allocator the API uses. Prints
+  28) allocates missing dates from today (UTC); it never changes an allocated date. Prints
   the target host before anything else.
 
 ## Hard limits
