@@ -5,15 +5,20 @@ from sqlalchemy.sql import nullslast
 from typing import Optional
 import json
 
-from core.auth import auth
-from models.JWTBearer import JWTAuthorizationCredentials
+from core.authz import require_admin
 from db.session import get_db
 from db.repositories.memory_profile_repository import MemoryProfileRepository
 from db.repositories.memory_event_repository import MemoryEventRepository
 from db.repositories.memory_consolidation_repository import MemoryConsolidationRepository
 from agents.models.user_memory_models import UserMemoryProfile, MemoryEvent
 
-router = APIRouter(prefix="/admin/memory", tags=["Admin-Memory"])
+# Other people's private notes: the whole router, dashboard included, needs an
+# admin listed in ADMIN_USER_IDS (see core/authz.py).
+router = APIRouter(
+    prefix="/admin/memory",
+    tags=["Admin-Memory"],
+    dependencies=[Depends(require_admin)],
+)
 
 profile_repo = MemoryProfileRepository()
 event_repo = MemoryEventRepository()
@@ -37,7 +42,7 @@ def _serialize_notes(notes):
 
 
 @router.get("/dashboard", response_class=HTMLResponse)
-def dashboard(credentials: JWTAuthorizationCredentials = Depends(auth)):
+def dashboard():
     """
     Lightweight dev dashboard for inspecting memory data by user.
     Uses HTMX-style fetches against JSON endpoints below.
@@ -282,7 +287,7 @@ async function refreshAll() {
 
 
 @router.get("/{user_id}/profile")
-def profile(user_id: str, credentials: JWTAuthorizationCredentials = Depends(auth), db: Session = Depends(get_db)):
+def profile(user_id: str, db: Session = Depends(get_db)):
     profile: Optional[UserMemoryProfile] = profile_repo.get_by_user_id(db, user_id)
     if not profile:
         raise HTTPException(status_code=404, detail="User not found")
@@ -316,7 +321,7 @@ def profile(user_id: str, credentials: JWTAuthorizationCredentials = Depends(aut
 
 
 @router.get("/{user_id}/notes")
-def notes(user_id: str, credentials: JWTAuthorizationCredentials = Depends(auth), db: Session = Depends(get_db)):
+def notes(user_id: str, db: Session = Depends(get_db)):
     profile: Optional[UserMemoryProfile] = profile_repo.get_by_user_id(db, user_id)
     if not profile:
         raise HTTPException(status_code=404, detail="User not found")
@@ -330,7 +335,7 @@ def notes(user_id: str, credentials: JWTAuthorizationCredentials = Depends(auth)
 
 
 @router.get("/{user_id}/events")
-def events(user_id: str, credentials: JWTAuthorizationCredentials = Depends(auth), limit: int = 50, db: Session = Depends(get_db)):
+def events(user_id: str, limit: int = 50, db: Session = Depends(get_db)):
     profile: Optional[UserMemoryProfile] = profile_repo.get_by_user_id(db, user_id)
     if not profile:
         raise HTTPException(status_code=404, detail="User not found")
@@ -356,7 +361,7 @@ def events(user_id: str, credentials: JWTAuthorizationCredentials = Depends(auth
 
 
 @router.get("/{user_id}/consolidations")
-def consolidations(user_id: str, credentials: JWTAuthorizationCredentials = Depends(auth), limit: int = 20, db: Session = Depends(get_db)):
+def consolidations(user_id: str, limit: int = 20, db: Session = Depends(get_db)):
     profile: Optional[UserMemoryProfile] = profile_repo.get_by_user_id(db, user_id)
     if not profile:
         raise HTTPException(status_code=404, detail="User not found")

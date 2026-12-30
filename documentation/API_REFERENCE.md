@@ -31,7 +31,12 @@ Authorization: Bearer YOUR_JWT_TOKEN
 
 **Obtaining Token**: Authenticate with AWS Cognito (frontend responsibility)
 
-**Protected Endpoints**: All endpoints except `/health` and admin dashboard
+**Protected Endpoints**: All endpoints except `/health`, `/feedback` and the debug routes
+
+**Access rules** (details in [Authentication](AUTHENTICATION.md#protected-endpoints)):
+- A missing, invalid or expired token is a `403`, as is acting for another user.
+- A `user_id` in a request must be the caller's own id (JWT `sub`).
+- Admin endpoints need the caller's id in `ADMIN_USER_IDS` (for local development: `dev-user-001`).
 
 ## Chat Endpoints
 
@@ -45,7 +50,7 @@ Non-streaming chat endpoint.
 ```json
 {
   "user_query": "What is Tawhid?",
-  "session_id": "user123:thread-1",
+  "session_id": "thread-1",
   "language": "english"
 }
 ```
@@ -60,7 +65,7 @@ Non-streaming chat endpoint.
 **Status Codes**:
 - `200`: Success
 - `400`: Invalid request (missing fields)
-- `401`: Unauthorized (invalid/missing token)
+- `403`: Missing, invalid or expired token
 - `500`: Internal server error
 
 ---
@@ -75,7 +80,7 @@ Non-streaming chat endpoint.
 ```json
 {
   "user_query": "Explain the concept of Imamate",
-  "session_id": "user123:thread-1",
+  "session_id": "thread-1",
   "language": "english"
 }
 ```
@@ -97,7 +102,7 @@ curl -X POST "http://localhost:8000/chat/stream" \
   -H "Content-Type: application/json" \
   -d '{
     "user_query": "What is justice in Islam?",
-    "session_id": "user123:thread-1",
+    "session_id": "thread-1",
     "language": "english"
   }'
 ```
@@ -111,7 +116,7 @@ Clear conversation history for a session.
 **Authentication**: Required
 
 **Parameters**:
-- `session_id` (path): Session identifier
+- `session_id` (path): Session identifier, as sent to the chat endpoints. Only the caller's own history is cleared
 
 **Response**:
 ```json
@@ -122,7 +127,7 @@ Clear conversation history for a session.
 
 **Example**:
 ```bash
-curl -X DELETE "http://localhost:8000/chat/session/user123:thread-1" \
+curl -X DELETE "http://localhost:8000/chat/session/thread-1" \
   -H "Authorization: Bearer YOUR_JWT"
 ```
 
@@ -199,7 +204,7 @@ Request AI elaboration on selected lesson text.
   "hikmah_tree_name": "Foundations of Faith",
   "lesson_name": "Understanding Piety",
   "lesson_summary": "Lesson summary...",
-  "user_id": "user123"
+  "user_id": "abc-123-def"
 }
 ```
 
@@ -211,8 +216,22 @@ The concept of Taqwa, which you've highlighted, is central to Islamic spirituali
 ```
 
 **Notes**:
-- `user_id` is optional but recommended for memory tracking
+- `user_id` is optional: send it to have memory notes taken. It must be the caller's own id, otherwise `403`
 - Background memory agent processes after streaming completes
+
+---
+
+### Quiz Questions
+
+All under `/hikmah/pages/{lesson_content_id}`.
+
+| Endpoint | Access |
+|---|---|
+| `GET /quiz-questions` | Any signed-in user |
+| `POST /quiz-submit` | Any signed-in user; `user_id` must be the caller's own id, otherwise `403` |
+| `POST /quiz-questions` | Admin |
+| `GET /quiz-questions/admin` | Admin |
+| `GET`, `PUT`, `PATCH`, `DELETE /quiz-questions/{question_id}` | Admin |
 
 ---
 
@@ -332,11 +351,13 @@ curl -X DELETE "http://localhost:8000/account/me" \
 
 ## Memory Admin
 
+Every `/admin/memory/*` endpoint needs an admin listed in `ADMIN_USER_IDS` and returns `403` to everyone else, including users asking for their own data. For local development set `ADMIN_USER_IDS=dev-user-001`.
+
 ### GET /admin/memory/dashboard
 
 Interactive web UI for inspecting user memory.
 
-**Authentication**: None (developer tool)
+**Authentication**: Admin
 
 **Response**: HTML page
 
@@ -348,7 +369,7 @@ Interactive web UI for inspecting user memory.
 
 Get user memory profile summary (JSON endpoint for dashboard).
 
-**Authentication**: None
+**Authentication**: Admin
 
 **Response**:
 ```json
@@ -374,7 +395,7 @@ Get user memory profile summary (JSON endpoint for dashboard).
 
 Get all notes for a user.
 
-**Authentication**: None
+**Authentication**: Admin
 
 **Response**:
 ```json
@@ -393,7 +414,7 @@ Get all notes for a user.
 
 Get recent memory events.
 
-**Authentication**: None
+**Authentication**: Admin
 
 **Query Parameters**:
 - `limit` (optional): Default 50
@@ -419,7 +440,7 @@ Get recent memory events.
 
 Get consolidation history.
 
-**Authentication**: None
+**Authentication**: Admin
 
 **Query Parameters**:
 - `limit` (optional): Default 20
@@ -528,8 +549,7 @@ List all registered routes (debugging).
 - `201`: Created
 - `204`: No Content (successful deletion)
 - `400`: Bad Request (invalid input)
-- `401`: Unauthorized (missing/invalid token)
-- `403`: Forbidden (valid token, insufficient permissions)
+- `403`: Forbidden (missing, invalid or expired token, or not allowed for this caller)
 - `404`: Not Found
 - `422`: Unprocessable Entity (validation error)
 - `500`: Internal Server Error
@@ -543,7 +563,7 @@ List all registered routes (debugging).
 }
 ```
 
-**401 Unauthorized**:
+**403 Forbidden**:
 ```json
 {
   "detail": "Not authenticated"

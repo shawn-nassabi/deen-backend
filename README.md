@@ -80,7 +80,7 @@ The server will start at `http://127.0.0.1:8080`. Set `ENV=development` in `.env
 
 - **Swagger UI**: `http://127.0.0.1:8080/docs` (with `ENV=development`, every endpoint is callable without clicking Authorize)
 - **ReDoc**: `http://127.0.0.1:8080/redoc`
-- **Memory Admin Dashboard**: `http://127.0.0.1:8080/admin/memory/dashboard`
+- **Memory Admin Dashboard**: `http://127.0.0.1:8080/admin/memory/dashboard` (needs `ADMIN_USER_IDS=dev-user-001` in `.env`)
 - **Route list**: `http://127.0.0.1:8080/_routes`
 - **DB ping**: `http://127.0.0.1:8080/_debug/db`
 - **Health check**: `http://127.0.0.1:8080/health`
@@ -366,7 +366,21 @@ Under Docker Compose, `REDIS_URL` from `.env` is **ignored** — `docker-compose
 | -------------------- | -------- | ------------------------------------------------------------------------------------------------- |
 | `ENV`                | No       | Runtime environment. `development` enables auth bypass for local testing (default: `development`) |
 | `CORS_ALLOW_ORIGINS` | No       | Comma-separated list of allowed CORS origins (default: `*`)                                       |
-| `ADMIN_USER_IDS`     | No       | Comma-separated Supabase user ids (JWT `sub`) allowed to create/update/delete lessons, lesson content and hikmah trees, and to create/delete/list all `/users` rows. Empty (default) means nobody can write content through the API. In `ENV=development` the bypass user is `dev-user-001`. |
+| `ADMIN_USER_IDS`     | No       | Comma-separated Supabase user ids (JWT `sub`) allowed to create/update/delete lessons, lesson content and hikmah trees, to author hikmah quiz questions, to open `/admin/memory/*`, and to create/delete/list all `/users` rows. Empty (default) means nobody can do any of these through the API (403). In `ENV=development` the bypass user is `dev-user-001`, so set `ADMIN_USER_IDS=dev-user-001` to use them locally. |
+
+#### Setting admins (`ADMIN_USER_IDS`)
+
+This is a runtime setting: it goes in the `.env` file the server reads, never in the `Dockerfile` (`.env` is kept out of the image). The value is one or more user ids separated by commas, e.g. `ADMIN_USER_IDS=<id-1>,<id-2>`. Find an id in the Supabase dashboard under **Authentication → Users**. Ids belong to one Supabase project, so the same person has a different id in each project.
+
+| Where | How to set it |
+| ----- | ------------- |
+| Local (`ENV=development`) | Add `ADMIN_USER_IDS=dev-user-001` to `.env` and restart the server |
+| Dev server | Create a GitHub Actions secret named `ADMIN_USER_IDS`, then run the **Deploy main → dev** workflow. It rewrites `.env` from the repository's secrets on every deploy, so an edit made on the server is lost |
+| Production | Add the line to `.env` on the server, then run `docker compose up -d --force-recreate api` (a plain `restart` does not re-read `.env`) |
+
+Leaving it unset is safe: learners are not affected, and the admin endpoints return `403` to everyone.
+
+A new environment variable needs its own line in the `Write .env from GH Secrets` step of `.github/workflows/deploy-dev.yml`; a secret without that line never reaches the dev server.
 
 ## Development Tools
 
@@ -377,6 +391,8 @@ Access the interactive developer dashboard to inspect and debug the memory agent
 ```
 http://localhost:8080/admin/memory/dashboard
 ```
+
+All of `/admin/memory/*` needs an admin from `ADMIN_USER_IDS`; for local development (`ENV=development`) set `ADMIN_USER_IDS=dev-user-001`.
 
 Features:
 
@@ -619,6 +635,8 @@ cd deen-backend
 nano .env
 ```
 
+To give anyone admin access, include `ADMIN_USER_IDS` (see [Setting admins](#setting-admins-admin_user_ids)).
+
 #### 4. DNS setup (GoDaddy)
 
 Add an **A record** in GoDaddy DNS for `thedeenfoundation.com`:
@@ -746,7 +764,7 @@ curl -X POST "http://localhost:8080/chat/stream" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -d '{
     "user_query": "What is the concept of Imamate in Shia Islam?",
-    "session_id": "user123:thread-1",
+    "session_id": "thread-1",
     "language": "english"
   }'
 ```
@@ -774,9 +792,11 @@ curl -X POST "http://localhost:8080/hikmah/elaborate/stream" \
     "hikmah_tree_name": "Foundations of Faith",
     "lesson_name": "Understanding Piety",
     "lesson_summary": "This lesson covers...",
-    "user_id": "user123"
+    "user_id": "YOUR_USER_ID"
   }'
 ```
+
+`user_id` is optional; when sent it must be the caller's own id (JWT `sub`), otherwise the response is a 403.
 
 ## Project Structure
 

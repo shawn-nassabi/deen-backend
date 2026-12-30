@@ -76,90 +76,32 @@ https://cognito-idp.us-east-1.amazonaws.com/us-east-1_ABC123DEF/.well-known/jwks
 
 ## JWT Token Validation
 
-### JWTBearer Implementation
+### JWTBearer
 
-**File**: `models/JWTBearer.py`
+`models/JWTBearer.py` verifies the token and `core/auth.py` configures it for the
+Supabase project (the Cognito setup described above is historical). A token is
+accepted only when all of these hold; every failure is a **403**, never a 401:
 
-```python
-from fastapi import HTTPException, Request
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from jose import jwt, jwk
-from jose.utils import base64url_decode
-import requests
+| Check | Rule |
+|---|---|
+| Signature | Verified with the JWKS key named by the token's `kid`. The algorithm is the key's own `alg` (ES256 for the live project), never the one in the token header |
+| `exp` | Required, not in the past |
+| `nbf` | If present, not in the future |
+| `iss` | Required, equal to `{SUPABASE_URL}/auth/v1` |
+| `aud` | Required, contains `authenticated` |
 
-class JWTBearer(HTTPBearer):
-    def __init__(self, jwks: dict):
-        super().__init__(auto_error=True)
-        self.jwks = jwks
-    
-    async def __call__(self, request: Request):
-        credentials: HTTPAuthorizationCredentials = await super().__call__(request)
-        
-        if credentials:
-            if not credentials.scheme == "Bearer":
-                raise HTTPException(status_code=403, detail="Invalid authentication scheme")
-            
-            # Validate and decode token
-            payload = self.verify_jwt(credentials.credentials)
-            
-            if not payload:
-                raise HTTPException(status_code=403, detail="Invalid token or expired token")
-            
-            return payload
-        else:
-            raise HTTPException(status_code=403, detail="Invalid authorization code")
-    
-    def verify_jwt(self, token: str):
-        # Decode token header to get kid (key ID)
-        headers = jwt.get_unverified_headers(token)
-        kid = headers['kid']
-        
-        # Find matching key in JWKS
-        key = next((k for k in self.jwks['keys'] if k['kid'] == kid), None)
-        
-        if not key:
-            return None
-        
-        # Verify token signature and claims
-        try:
-            payload = jwt.decode(
-                token,
-                key,
-                algorithms=['RS256'],
-                audience=None  # Adjust based on your Cognito config
-            )
-            return payload
-        except:
-            return None
-```
+`exp` and `nbf` allow 30 seconds of clock skew.
+
+`JWTBearer(jwks)` can be built without `issuer`/`audience`, which skips only those
+two checks. Routes must use `core.auth.auth`, which always sets both.
+
+With `ENV=development`, `DevBypassBearer` skips all of this and every request runs
+as `dev-user-001`.
 
 ### Loading JWKS
 
-**File**: `core/auth.py`
-
-```python
-import requests
-from core.config import COGNITO_REGION, COGNITO_POOL_ID
-
-# Construct JWKS URL
-jwks_url = f"https://cognito-idp.{COGNITO_REGION}.amazonaws.com/{COGNITO_POOL_ID}/.well-known/jwks.json"
-
-# Fetch JWKS (public keys for token validation)
-jwks = requests.get(jwks_url).json()
-
-# Create JWT bearer instance
-from models.JWTBearer import JWTBearer
-auth = JWTBearer(jwks)
-```
-
-### Token Validation Process
-
-1. **Extract Token**: From `Authorization: Bearer <token>` header
-2. **Decode Header**: Get `kid` (key ID) from token header
-3. **Find Key**: Match `kid` with key in JWKS
-4. **Verify Signature**: Use public key to verify token signature
-5. **Validate Claims**: Check expiration, issuer, etc.
-6. **Return Payload**: Token claims if valid
+`core/auth.py` fetches `{SUPABASE_URL}/auth/v1/.well-known/jwks.json` once, at import.
+Restart the backend after a key rotation.
 
 ## Protected Endpoints
 
@@ -211,29 +153,49 @@ Some endpoints don't require authentication:
 @app.get("/health")  # No Depends(auth)
 def health():
     return {"status": "ok"}
-
-@router.get("/admin/memory/dashboard")  # Developer tool
-def dashboard():
-    return HTMLResponse(...)
 ```
+
+### Acting as Yourself
+
+`core/authz.py` holds the checks routes add on top of `auth`:
+
+- `current_user_id`: the token's `sub`; a token without one is a 403.
+- `forbid_other_user`: a `user_id` sent by the client must be the caller's own id,
+  otherwise 403. This covers `/user-progress`, `POST /primers/personalized`,
+  `POST /primers/personalized/stream`, `POST /hikmah/pages/{id}/quiz-submit` and
+  `POST /hikmah/elaborate/stream` (where `user_id` is optional: omit it and no
+  memory notes are taken).
+- Chat history is stored under `{sub}:{session_id}` on every chat route, so a
+  `session_id` only ever names one of the caller's own chats.
+
+### Admin Endpoints
+
+`require_admin` allows only the user ids listed in the `ADMIN_USER_IDS` environment
+variable (comma-separated `sub` values). Everyone else gets a 403, and when the
+variable is empty that is everyone. It protects:
+
+- `/admin/memory/*`, dashboard included. There is no exception for reading your own data.
+- Quiz authoring under `/hikmah/pages/{lesson_content_id}/quiz-questions`: `POST`,
+  `GET .../admin`, and `GET`, `PUT`, `PATCH`, `DELETE` on `.../{question_id}`.
+  `GET .../quiz-questions` and `quiz-submit` stay open to every signed-in user.
+- Writes to lessons, lesson content and hikmah trees, and creating, deleting or
+  listing all `/users` rows.
+
+For local development set `ADMIN_USER_IDS=dev-user-001`. For the dev and production
+servers, see [Setting admins](../README.md#setting-admins-admin_user_ids) in the README.
 
 ## Token Structure
 
 ### JWT Claims
 
-A typical Cognito JWT contains:
+The claims of a Supabase access token that this backend uses:
 
 ```json
 {
   "sub": "abc-123-def-456",              // User ID (UUID)
   "email": "user@example.com",
-  "email_verified": true,
-  "cognito:username": "user123",
-  "aud": "app-client-id",
-  "event_id": "event-uuid",
-  "token_use": "id",                     // or "access"
-  "auth_time": 1705334400,
-  "iss": "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_ABC123",
+  "aud": "authenticated",
+  "iss": "https://xxxx.supabase.co/auth/v1",
   "exp": 1705420800,                     // Expiration timestamp
   "iat": 1705334400                      // Issued at timestamp
 }
@@ -243,9 +205,9 @@ A typical Cognito JWT contains:
 
 - **sub**: Unique user identifier (use this for user_id)
 - **email**: User's email address
-- **cognito:username**: Username in Cognito
-- **exp**: Expiration time (Unix timestamp)
-- **iss**: Issuer (Cognito URL)
+- **exp**: Expiration time (Unix timestamp), required
+- **iss**: Issuer, required (`{SUPABASE_URL}/auth/v1`)
+- **aud**: Audience, required (`authenticated`)
 
 ### Token Types
 
@@ -348,7 +310,7 @@ Tokens expire after ~1 hour. Frontend should:
 3. Retry failed requests with new token
 
 ```javascript
-async function makeAuthenticatedRequest(url, options) {
+async function makeAuthenticatedRequest(url, options, isRetry = false) {
   // Check if token is expired
   const session = await Auth.currentSession();
   const token = session.getIdToken().getJwtToken();
@@ -362,11 +324,11 @@ async function makeAuthenticatedRequest(url, options) {
     }
   });
   
-  // Handle 401 (token expired)
-  if (response.status === 401) {
-    // Refresh and retry
+  // An expired token is a 403, the same status as "not allowed",
+  // so refresh and retry at most once
+  if (response.status === 403 && !isRetry) {
     await Auth.currentSession();  // Forces refresh
-    return makeAuthenticatedRequest(url, options);
+    return makeAuthenticatedRequest(url, options, true);
   }
   
   return response;
@@ -379,13 +341,14 @@ async function makeAuthenticatedRequest(url, options) {
 
 **Invalid Token Error**:
 ```
-403 Forbidden: Invalid token or expired token
+403 Forbidden: JWK invalid
+403 Forbidden: JWK public key not found
 ```
 
 **Causes**:
 - Token expired (check `exp` claim)
-- Wrong Cognito pool (check `COGNITO_POOL_ID`)
-- Token from different environment (dev vs prod)
+- Token from a different Supabase project, e.g. dev vs prod (check `iss` against `SUPABASE_URL`)
+- Not a signed-in user's token (`aud` must contain `authenticated`)
 - JWKS cache stale (restart backend)
 
 **Solutions**:

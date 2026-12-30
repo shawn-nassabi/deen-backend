@@ -1,15 +1,17 @@
-"""Authorization helpers shared by the CRUD routers in `db/routers/`.
+"""Authorization helpers shared by the routers in `api/` and `db/routers/`.
 
 Authentication is `core.auth.auth` (Supabase JWT; dev bypass when
-ENV=development). This module adds the two checks the routers need on top:
+ENV=development). This module adds the checks the routers need on top:
 
 - **Caller identity**: `current_user_id` returns the token's `sub` claim (the
   Supabase user id, the same value clients store in `user_progress.user_id`).
-- **Content admins**: there is no admin role or claim anywhere else in the
+  `forbid_other_user` rejects a client-supplied user id that is not the caller.
+- **Admins**: there is no admin role or claim anywhere else in the
   codebase, so writes to shared course content (lessons, lesson content,
-  hikmah trees) are limited to an allowlist of Supabase user ids read from the
-  `ADMIN_USER_IDS` env var (comma-separated). Unset or empty means nobody can
-  write content through the API; content is managed directly in the database.
+  hikmah trees), quiz authoring and `/admin/memory` are limited to an allowlist
+  of Supabase user ids read from the `ADMIN_USER_IDS` env var (comma-separated).
+  Unset or empty means nobody is an admin; content is then managed directly in
+  the database.
 
 Every failure is a 403, matching what `JWTBearer` returns for a missing or
 invalid token.
@@ -50,6 +52,16 @@ def caller_email(credentials: Optional[JWTAuthorizationCredentials]) -> Optional
     """The token's `email` claim, lower-cased, or None."""
     email = credentials.claims.get("email") if credentials else None
     return email.strip().lower() if isinstance(email, str) and email.strip() else None
+
+
+def forbid_other_user(
+    requested_user_id: Optional[str],
+    caller_id: str,
+    detail: str = "Cannot act as another user",
+) -> None:
+    """403 when a client-supplied user id is present and is not the caller's."""
+    if requested_user_id is not None and requested_user_id != caller_id:
+        raise HTTPException(status_code=HTTP_403_FORBIDDEN, detail=detail)
 
 
 async def current_user_id(

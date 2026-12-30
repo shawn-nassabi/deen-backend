@@ -3,13 +3,15 @@ from typing import Any
 
 from fastapi import HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from jose import jwt, jwk, JWTError
-from jose.utils import base64url_decode
+from jose import JWTError, jwt
 from pydantic import BaseModel
 from starlette.requests import Request
 from starlette.status import HTTP_403_FORBIDDEN
 
 JWK = Dict[str, Any]
+
+# Clock skew allowed on `exp` and `nbf`.
+CLAIM_LEEWAY_SECONDS = 30
 
 
 class JWKS(BaseModel):
@@ -25,23 +27,59 @@ class JWTAuthorizationCredentials(BaseModel):
 
 
 class JWTBearer(HTTPBearer):
-    def __init__(self, jwks: JWKS, auto_error: bool = True):
+    """Verify a bearer JWT against a JWKS; every rejection is a 403.
+
+    `exp` is always required and enforced (`nbf` when present). `issuer` and
+    `audience` are required and enforced when given; omitting one skips only
+    that check. Production (`core/auth.py`) always passes both.
+    """
+
+    def __init__(
+        self,
+        jwks: JWKS,
+        auto_error: bool = True,
+        issuer: Optional[str] = None,
+        audience: Optional[str] = None,
+    ):
         super().__init__(auto_error=auto_error)
 
         self.kid_to_jwk = {jwk["kid"]: jwk for jwk in jwks.keys}
+        self._issuer = issuer
+        self._audience = audience
 
-    def verify_jwk_token(self, jwt_credentials: JWTAuthorizationCredentials) -> bool:
+    def _verified_claims(self, jwt_token: str, header: Dict[str, Any]) -> Dict[str, Any]:
+        """Return the claims once signature and claims check out; raises otherwise."""
         try:
-            public_key = self.kid_to_jwk[jwt_credentials.header["kid"]]
+            public_key = self.kid_to_jwk[header["kid"]]
         except KeyError:
             raise HTTPException(
                 status_code=HTTP_403_FORBIDDEN, detail="JWK public key not found"
             )
 
-        key = jwk.construct(public_key)
-        decoded_signature = base64url_decode(jwt_credentials.signature.encode())
+        claims = jwt.decode(
+            jwt_token,
+            public_key,
+            # The key decides the algorithm, never the token header.
+            algorithms=[public_key["alg"]],
+            issuer=self._issuer,
+            audience=self._audience,
+            options={
+                "leeway": CLAIM_LEEWAY_SECONDS,
+                # jose ignores a missing claim unless it is required...
+                "require_exp": True,
+                "require_iss": self._issuer is not None,
+                "require_aud": self._audience is not None,
+                # ...and rejects any `aud` when no audience is given.
+                "verify_aud": self._audience is not None,
+            },
+        )
 
-        return key.verify(jwt_credentials.message.encode(), decoded_signature)
+        # jose coerces these with int(), which also accepts "123" and True.
+        for name in ("exp", "nbf"):
+            if name in claims and type(claims[name]) not in (int, float):
+                raise JWTError(f"{name} must be a number")
+
+        return claims
 
     async def __call__(self, request: Request) -> Optional[JWTAuthorizationCredentials]:
         credentials: HTTPAuthorizationCredentials = await super().__call__(request)
@@ -62,27 +100,21 @@ class JWTBearer(HTTPBearer):
             message, signature = jwt_token.rsplit(".", 1)
 
             try:
-                jwt_credentials = JWTAuthorizationCredentials(
+                header = jwt.get_unverified_header(jwt_token)
+                return JWTAuthorizationCredentials(
                     jwt_token=jwt_token,
-                    header=jwt.get_unverified_header(jwt_token),
-                    claims=jwt.get_unverified_claims(jwt_token),
+                    header=header,
+                    claims=self._verified_claims(jwt_token, header),
                     signature=signature,
                     message=message,
                 )
-            except JWTError:
-                raise HTTPException(status_code=HTTP_403_FORBIDDEN, detail="JWK invalid")
-
-            try:
-                verified = self.verify_jwk_token(jwt_credentials)
             except HTTPException:
                 raise
             except Exception:
-                # Malformed signature/header bytes (bad base64, wrong key type).
+                # Bad signature or claims, or malformed input that jose lets
+                # escape as another exception type (e.g. TypeError on a null
+                # `nbf`, an unhashable `kid`).
                 raise HTTPException(status_code=HTTP_403_FORBIDDEN, detail="JWK invalid")
-            if not verified:
-                raise HTTPException(status_code=HTTP_403_FORBIDDEN, detail="JWK invalid")
-
-            return jwt_credentials
 
 
 class DevBypassBearer(HTTPBearer):
@@ -91,10 +123,16 @@ class DevBypassBearer(HTTPBearer):
     In ENV=production: delegates entirely to JWTBearer (strict verification).
     """
 
-    def __init__(self, jwks: JWKS, env: str = "development"):
+    def __init__(
+        self,
+        jwks: JWKS,
+        env: str = "development",
+        issuer: Optional[str] = None,
+        audience: Optional[str] = None,
+    ):
         super().__init__(auto_error=True)
         self._env = env
-        self._strict = JWTBearer(jwks, auto_error=True)
+        self._strict = JWTBearer(jwks, auto_error=True, issuer=issuer, audience=audience)
 
     async def __call__(self, request: Request) -> Optional[JWTAuthorizationCredentials]:
         if self._env != "development":

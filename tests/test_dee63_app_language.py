@@ -39,6 +39,7 @@ from core.languages import (  # noqa: E402
 from core.utils import source_text_hash  # noqa: E402
 from db.crud.lessons import lesson_crud  # noqa: E402
 from db.session import get_db  # noqa: E402
+from models.JWTBearer import JWTAuthorizationCredentials  # noqa: E402
 from models.schemas import ElaborationRequest, PersonalizedPrimerRequest  # noqa: E402
 from services.primer_service import PrimerService  # noqa: E402
 
@@ -205,7 +206,9 @@ def app():
     application.include_router(hikmah_api.hikmah_router)
     fake_db = MagicMock()
     application.dependency_overrides[get_db] = lambda: fake_db
-    application.dependency_overrides[auth] = lambda: None
+    application.dependency_overrides[auth] = lambda: JWTAuthorizationCredentials(
+        jwt_token="t", header={}, claims={"sub": "u1"}, signature="s", message="m"
+    )
     with patch.object(lesson_crud, "get", side_effect=lambda db, lesson_id: _lesson(id=lesson_id)), \
          patch.object(primers_api, "SessionLocal", MagicMock()), \
          patch.object(primer_service_module, "EmbeddingService", MagicMock()):

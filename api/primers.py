@@ -14,6 +14,7 @@ from services.primer_service import PrimerService
 from services.primer_translation_service import get_localized_baseline_primer
 from core.languages import DEFAULT_LANGUAGE, AppLanguage
 from core.auth import auth
+from core.authz import current_user_id, forbid_other_user
 from core.context import correlation_id as correlation_id_ctx
 from core.sentry import bind_sentry_scope
 from models.JWTBearer import JWTAuthorizationCredentials
@@ -121,14 +122,14 @@ def get_baseline_primer(
 @primers_router.post("/personalized", response_model=PersonalizedPrimerResponse)
 async def get_personalized_primer(
     request: PersonalizedPrimerRequest,
-    credentials: JWTAuthorizationCredentials = Depends(auth),
+    caller_id: str = Depends(current_user_id),
     db: Session = Depends(get_db),
 ):
     """
     Get personalized "For You" primer section.
 
     Request body:
-    - user_id: User identifier
+    - user_id: The caller's own user id; any other value is a 403
     - lesson_id: Lesson to generate primer for
     - force_refresh: Optional, bypass cache and regenerate
     - filter: Optional, if True use embeddings-based filtering, if False use all notes (default: False)
@@ -141,15 +142,16 @@ async def get_personalized_primer(
     - stale: Whether cache was stale (returned anyway)
     - personalized_available: Whether personalization was possible
     """
+    forbid_other_user(request.user_id, caller_id)
     corr_id = correlation_id_ctx.get()
-    bind_sentry_scope(corr_id, "/primers/personalized", user_id=request.user_id)
+    bind_sentry_scope(corr_id, "/primers/personalized", user_id=caller_id)
 
     try:
         logger.info(
             "Generating personalized primer",
             extra={
                 "correlation_id": corr_id,
-                "user_id": request.user_id,
+                "user_id": caller_id,
                 "lesson_id": request.lesson_id,
                 "force_refresh": request.force_refresh,
                 "filter": request.filter,
@@ -169,7 +171,7 @@ async def get_personalized_primer(
 
         service = PrimerService(db)
         result = await service.generate_personalized_primer(
-            user_id=request.user_id,
+            user_id=caller_id,
             lesson_id=request.lesson_id,
             force_refresh=request.force_refresh,
             filter=request.filter,
@@ -180,7 +182,7 @@ async def get_personalized_primer(
             "Personalized primer generated",
             extra={
                 "correlation_id": corr_id,
-                "user_id": request.user_id,
+                "user_id": caller_id,
                 "lesson_id": request.lesson_id,
                 "filter": request.filter,
                 "from_cache": result.get("from_cache"),
@@ -198,7 +200,7 @@ async def get_personalized_primer(
             exc_info=True,
             extra={
                 "correlation_id": corr_id,
-                "user_id": request.user_id,
+                "user_id": caller_id,
                 "lesson_id": request.lesson_id,
                 "filter": request.filter,
             },
@@ -217,13 +219,13 @@ async def get_personalized_primer(
 @primers_router.post("/personalized/stream")
 async def stream_personalized_primer(
     request: PersonalizedPrimerRequest,
-    credentials: JWTAuthorizationCredentials = Depends(auth),
+    caller_id: str = Depends(current_user_id),
 ):
     """
     Stream personalized primer generation in real-time.
 
     Request body:
-    - user_id: User identifier
+    - user_id: The caller's own user id; any other value is a 403
     - lesson_id: Lesson to generate primer for
     - force_refresh: Optional, bypass cache and regenerate
     - filter: Optional, if True use embeddings-based filtering, if False use all notes (default: False)
@@ -250,8 +252,9 @@ async def stream_personalized_primer(
     event: done
     data: {"success": true}
     """
+    forbid_other_user(request.user_id, caller_id)
     corr_id = correlation_id_ctx.get()
-    bind_sentry_scope(corr_id, "/primers/personalized/stream", user_id=request.user_id)
+    bind_sentry_scope(corr_id, "/primers/personalized/stream", user_id=caller_id)
 
     async def event_generator():
         """Generate SSE events for streaming primer generation"""
@@ -268,7 +271,7 @@ async def stream_personalized_primer(
                 "Starting streaming primer generation",
                 extra={
                     "correlation_id": corr_id,
-                    "user_id": request.user_id,
+                    "user_id": caller_id,
                     "lesson_id": request.lesson_id,
                     "force_refresh": request.force_refresh,
                     "filter": request.filter,
@@ -295,7 +298,7 @@ async def stream_personalized_primer(
 
             # Stream the generation process
             async for event in service.stream_personalized_primer(
-                user_id=request.user_id,
+                user_id=caller_id,
                 lesson_id=request.lesson_id,
                 force_refresh=request.force_refresh,
                 filter=request.filter,
@@ -314,7 +317,7 @@ async def stream_personalized_primer(
                 "Streaming primer generation completed",
                 extra={
                     "correlation_id": corr_id,
-                    "user_id": request.user_id,
+                    "user_id": caller_id,
                     "lesson_id": request.lesson_id,
                     "filter": request.filter,
                 },
@@ -331,7 +334,7 @@ async def stream_personalized_primer(
                 "Client disconnected during primer stream",
                 extra={
                     "correlation_id": corr_id,
-                    "user_id": request.user_id,
+                    "user_id": caller_id,
                     "lesson_id": request.lesson_id,
                     "endpoint": "/primers/personalized/stream",
                 },
@@ -353,7 +356,7 @@ async def stream_personalized_primer(
                 exc_info=True,
                 extra={
                     "correlation_id": corr_id,
-                    "user_id": request.user_id,
+                    "user_id": caller_id,
                     "lesson_id": request.lesson_id,
                     "filter": request.filter,
                 },
