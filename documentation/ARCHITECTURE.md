@@ -534,35 +534,33 @@ graph TB
     subgraph DockerNetwork[Docker Network]
         Caddy[Caddy<br/>Reverse Proxy<br/>:80,:443]
         Backend[FastAPI Backend<br/>:8000]
+        Redis[(Redis)]
     end
     
     subgraph External[External Services]
-        PostgreSQL[(PostgreSQL RDS)]
-        Redis[(Redis)]
+        Supabase[(Supabase<br/>Postgres + Auth)]
         Pinecone[(Pinecone)]
-        OpenAI[OpenAI API]
-        Cognito[AWS Cognito]
+        Anthropic[Anthropic API]
     end
     
     Internet[Internet] --> Caddy
     Caddy --> Backend
-    Backend --> PostgreSQL
     Backend --> Redis
+    Backend --> Supabase
     Backend --> Pinecone
-    Backend --> OpenAI
-    Backend --> Cognito
+    Backend --> Anthropic
 ```
 
-### Production Deployment (EC2)
+### Production Deployment (Hetzner)
 
-- **Application**: Docker containers on EC2
-- **Database**: PostgreSQL RDS
-- **Cache**: Redis (ElastiCache or self-hosted)
+- **Application**: Docker containers on one Hetzner server
+- **Database**: Supabase Postgres
+- **Cache**: Redis container on the same server
 - **Vector DB**: Pinecone (SaaS)
-- **Auth**: AWS Cognito
+- **Auth**: Supabase Auth
 - **Proxy**: Caddy for HTTPS termination
 
-See [Deployment Documentation](DEPLOYMENT.md) for complete guide.
+See the [deploy steps](../README.md#updating-the-backend-repeatable-steps) in the README and the [Deployment guide](DEPLOYMENT.md).
 
 ## Design Patterns
 

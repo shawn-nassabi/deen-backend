@@ -326,7 +326,8 @@ An enhancement to the Deen Islamic education platform's chatbot agent that enabl
 - Docker + Docker Compose
 - Caddy 2 (reverse proxy with automatic HTTPS via `caddy:2` image)
 - External Redis, PostgreSQL, Pinecone, OpenAI, AWS Cognito
-- Hostname: `deen-fastapi.duckdns.org` (configured in `caddy/Caddyfile`)
+- Production hostname: `api.thedeenfoundation.com` (Hetzner). `caddy/Caddyfile` in the repo still names the old `deen-fastapi.duckdns.org`; the server's copy is edited in place
+- Production deploys are manual: steps in README "Updating the Backend", checks and one-off steps in `documentation/DEPLOYMENT.md`. A migration that needs a manual step gets a row in that guide's one-off table
 <!-- GSD:stack-end -->
 
 <!-- GSD:conventions-start source:CONVENTIONS.md -->

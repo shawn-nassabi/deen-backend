@@ -21,6 +21,8 @@ migrated and seeded on 2026-12-30 (dates through 2027-01-26). Not deployed; prod
 
 ## Before deploying to production
 
+Full steps: README "Updating the Backend" and `documentation/DEPLOYMENT.md` (rewritten for the Hetzner server; it described an old AWS setup).
+
 1. `alembic upgrade head`, before the new code starts: `DELETE /account/me` needs the table.
 2. `python scripts/seed_daily_quiz.py`, check the host and the plan, then `--apply`.
 3. Re-run the seed within 28 days. Dates past the schedule get a random question.
