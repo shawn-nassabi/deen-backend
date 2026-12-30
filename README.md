@@ -368,6 +368,20 @@ Under Docker Compose, `REDIS_URL` from `.env` is **ignored** — `docker-compose
 | `CORS_ALLOW_ORIGINS` | No       | Comma-separated list of allowed CORS origins (default: `*`)                                       |
 | `ADMIN_USER_IDS`     | No       | Comma-separated Supabase user ids (JWT `sub`) allowed to create/update/delete lessons, lesson content and hikmah trees, to author hikmah quiz questions, to open `/admin/memory/*`, and to create/delete/list all `/users` rows. Empty (default) means nobody can do any of these through the API (403). In `ENV=development` the bypass user is `dev-user-001`, so set `ADMIN_USER_IDS=dev-user-001` to use them locally. |
 
+#### Setting admins (`ADMIN_USER_IDS`)
+
+This is a runtime setting: it goes in the `.env` file the server reads, never in the `Dockerfile` (`.env` is kept out of the image). The value is one or more user ids separated by commas, e.g. `ADMIN_USER_IDS=<id-1>,<id-2>`. Find an id in the Supabase dashboard under **Authentication → Users**. Ids belong to one Supabase project, so the same person has a different id in each project.
+
+| Where | How to set it |
+| ----- | ------------- |
+| Local (`ENV=development`) | Add `ADMIN_USER_IDS=dev-user-001` to `.env` and restart the server |
+| Dev server | Create a GitHub Actions secret named `ADMIN_USER_IDS`, then run the **Deploy main → dev** workflow. It rewrites `.env` from the repository's secrets on every deploy, so an edit made on the server is lost |
+| Production | Add the line to `.env` on the server, then run `docker compose up -d --force-recreate api` (a plain `restart` does not re-read `.env`) |
+
+Leaving it unset is safe: learners are not affected, and the admin endpoints return `403` to everyone.
+
+A new environment variable needs its own line in the `Write .env from GH Secrets` step of `.github/workflows/deploy-dev.yml`; a secret without that line never reaches the dev server.
+
 ## Development Tools
 
 ### Memory Admin Dashboard
@@ -620,6 +634,8 @@ cd deen-backend
 # Create .env with production values
 nano .env
 ```
+
+To give anyone admin access, include `ADMIN_USER_IDS` (see [Setting admins](#setting-admins-admin_user_ids)).
 
 #### 4. DNS setup (GoDaddy)
 

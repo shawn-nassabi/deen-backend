@@ -74,8 +74,9 @@ known wall-clock concurrency tests (stale stub in `tests/conftest_async_stubs.py
 ## Notes for review
 
 - Set `ADMIN_USER_IDS` before deploying, or quiz authoring and `/admin/memory/*` are closed
-  to everyone. `.github/workflows/deploy-dev.yml` rewrites `.env` from a fixed list of
-  secrets that does not include `ADMIN_USER_IDS`, so it needs a line there (not changed here).
+  to everyone. `.github/workflows/deploy-dev.yml` now passes it to the dev server from a
+  GitHub Actions secret of the same name, which has to be created. See "Setting admins" in
+  the README.
 - `POST /chat/` and `POST /chat/agentic` now use a scoped key, so history they stored under
   a raw key is no longer read. It expires with `REDIS_TTL_SECONDS`.
 - An empty-string `user_id` on `elaborate/stream` is now a 403; only omitting it means

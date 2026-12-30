@@ -181,7 +181,8 @@ variable is empty that is everyone. It protects:
 - Writes to lessons, lesson content and hikmah trees, and creating, deleting or
   listing all `/users` rows.
 
-For local development set `ADMIN_USER_IDS=dev-user-001`.
+For local development set `ADMIN_USER_IDS=dev-user-001`. For the dev and production
+servers, see [Setting admins](../README.md#setting-admins-admin_user_ids) in the README.
 
 ## Token Structure
 

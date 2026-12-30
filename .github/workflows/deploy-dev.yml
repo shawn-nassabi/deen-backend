@@ -74,6 +74,7 @@ jobs:
           SENTRY_DSN=${{ secrets.SENTRY_DSN }}
           SENTRY_ENABLED=${{ secrets.SENTRY_ENABLED }}
           CORS_ALLOW_ORIGINS=${{ secrets.CORS_ALLOW_ORIGINS }}
+          ADMIN_USER_IDS=${{ secrets.ADMIN_USER_IDS }}
           EOF
 
       - name: Build image
