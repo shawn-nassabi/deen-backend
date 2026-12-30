@@ -55,7 +55,7 @@ Your frontend should call port **8000** (FastAPI) directly in development, not 8
 const API_BASE_URL = "http://127.0.0.1:8000";
 
 // Production
-const API_BASE_URL = "https://deen-fastapi.duckdns.org";
+const API_BASE_URL = "https://api.thedeenfoundation.com";
 ```
 
 Or use environment detection:
@@ -63,7 +63,7 @@ Or use environment detection:
 ```javascript
 const API_BASE_URL =
   process.env.NODE_ENV === "production"
-    ? "https://deen-fastapi.duckdns.org"
+    ? "https://api.thedeenfoundation.com"
     : "http://127.0.0.1:8000";
 ```
 

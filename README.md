@@ -7,6 +7,7 @@ This is the backend service for the **Deen AI platform**, built with **FastAPI**
 - **AI Chatbot** - Conversational AI with RAG pipeline for Islamic Q&A
 - **Reference Lookup** - Semantic search across Islamic texts (Shia & Sunni sources)
 - **Hikmah Trees** - AI-powered courses and lessons with interactive elaboration
+- **Daily Quiz** - A question of the day in seven languages, with streaks
 - **Universal Memory Agent** - Intelligent system that learns from user interactions
 - **Streaming Responses** - Real-time AI response streaming for better UX
 - **Multi-language Support** - Translation capabilities for global accessibility
@@ -226,7 +227,7 @@ The migration shipped across phases DEE-39 through DEE-46. Concurrency benchmark
 | 7 | DEE-46 | Automated verification gates (`tests/test_async_concurrency_full.py`, `test_sse_event_order_snapshot.py`, `test_sentry_async_propagation.py`); opt-in real-Anthropic perf gate |
 
 What's still synchronous (deliberately):
-- Routers other than `chat.*` — primer, lessons, hikmah, onboarding, account, memory_admin — keep `Depends(get_db)`. Each migrates atomically in its own DEE-45 follow-up sub-issue.
+- Routers other than `chat.*` and `daily_quiz` — primer, lessons, hikmah, onboarding, account, memory_admin — keep `Depends(get_db)`. Each migrates atomically in its own DEE-45 follow-up sub-issue.
 - Alembic migrations stay on the sync engine (recommended; SQLAlchemy async migrations are still rough).
 
 ### Token-cost architecture (DEE-60 — closed)
@@ -264,7 +265,8 @@ For the deeper component breakdown, see [Architecture Documentation](documentati
 - [**Database**](documentation/DATABASE.md) - PostgreSQL schema, models, and migrations
 - [**API Reference**](documentation/API_REFERENCE.md) - Complete API endpoint documentation
 - [**Authentication**](documentation/AUTHENTICATION.md) - Supabase Auth JWT authentication setup (v1.1+)
-- [**Deployment**](#production-deployment-hetzner) - Hetzner production deployment (see README above)
+- [**Production deployment steps**](#production-deployment-hetzner) - The commands to deploy and roll back (in this README)
+- [**Deployment guide**](documentation/DEPLOYMENT.md) - Checks before a deploy, production `.env`, undoing a migration, troubleshooting
 
 ## Tooling and Tech Stack
 
@@ -296,8 +298,8 @@ Copy `.env.example` to `.env` and fill in the real values. All variables are des
 | Variable            | Required | Description                                                                                     |
 | ------------------- | -------- | ----------------------------------------------------------------------------------------------- |
 | `ANTHROPIC_API_KEY` | Yes      | Anthropic API key. Get from [console.anthropic.com](https://console.anthropic.com)              |
-| `LARGE_LLM`         | Yes      | Large model ID for generation, filtering, refinement. Default: `claude-sonnet-4-6`              |
-| `SMALL_LLM`         | Yes      | Small model ID for classification, routing, decomposition. Default: `claude-haiku-4-5-20251001` |
+| `LARGE_LLM`         | Yes      | Large model ID for generation, filtering, refinement. Default: `claude-sonnet-5-5`              |
+| `SMALL_LLM`         | Yes      | Small model ID for classification, routing, decomposition. Default: `claude-haiku-5-5` |
 
 ### Pinecone
 
@@ -322,21 +324,19 @@ Copy `.env.example` to `.env` and fill in the real values. All variables are des
 
 ### Database
 
-Provide either `DATABASE_URL` / `ASYNC_DATABASE_URL` directly, or provide all `DB_*` components and the app will build the URL.
+All five `DB_*` values are required. The app, the migrations and the seed scripts connect with them; setting only `DATABASE_URL` / `ASYNC_DATABASE_URL` is not enough.
 
 On Hetzner or Docker (IPv4-only), use the **Session Pooler** URL (port `5432` on `pooler.supabase.com`). Do **not** use port `6543` (Transaction Pooler) — it is incompatible with asyncpg and Alembic. See [Choosing the right Supabase connection string](#choosing-the-right-supabase-connection-string) for details.
 
 | Variable             | Required | Description                                                     |
 | -------------------- | -------- | --------------------------------------------------------------- |
-| `DATABASE_URL`       | Yes\*    | Sync PostgreSQL connection string (`postgresql://...`)          |
-| `ASYNC_DATABASE_URL` | Yes\*    | Async PostgreSQL connection string (`postgresql+asyncpg://...`) |
-| `DB_HOST`            | Yes\*    | Database host (alternative to `DATABASE_URL`)                   |
-| `DB_PORT`            | No       | Database port (default: `5432`)                                 |
-| `DB_NAME`            | Yes\*    | Database name (alternative to `DATABASE_URL`)                   |
-| `DB_USER`            | Yes\*    | Database user (alternative to `DATABASE_URL`)                   |
-| `DB_PASSWORD`        | Yes\*    | Database password (alternative to `DATABASE_URL`)               |
-
-_Either `DATABASE_URL` + `ASYNC_DATABASE_URL`, or all `DB\__` components must be provided.
+| `DATABASE_URL`       | No       | Sync PostgreSQL connection string (`postgresql://...`)          |
+| `ASYNC_DATABASE_URL` | No       | Async PostgreSQL connection string (`postgresql+asyncpg://...`) |
+| `DB_HOST`            | Yes      | Database host                                                   |
+| `DB_PORT`            | Yes      | Database port (`5432`)                                          |
+| `DB_NAME`            | Yes      | Database name                                                   |
+| `DB_USER`            | Yes      | Database user (`postgres.<project-id>` on the session pooler)   |
+| `DB_PASSWORD`        | Yes      | Database password                                               |
 
 ### Redis
 
@@ -350,6 +350,17 @@ _Either `DATABASE_URL` + `ASYNC_DATABASE_URL`, or all `DB\__` components must be
 | `EXTERNAL_REDIS_URL` | No       | Docker Compose only: point the `api` container at an external Redis instead of the bundled `redis` service (see [Redis on the server](#redis-on-the-server-dee-34)) |
 
 Under Docker Compose, `REDIS_URL` from `.env` is **ignored** — `docker-compose.yml` sets it to the bundled `redis` service. `REDIS_URL` in `.env` only applies when running `uvicorn` directly.
+
+### Chat rate limits
+
+All four are required: the server does not start without them. Agree the values with the team; they are kept out of the repo.
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `CHAT_RATE_LIMIT_SHORT_WINDOW_SECONDS` | Yes | Length of the short window |
+| `CHAT_RATE_LIMIT_SHORT_MAX_REQUESTS` | Yes | Chat requests allowed in the short window |
+| `CHAT_RATE_LIMIT_LONG_WINDOW_SECONDS` | Yes | Length of the long window |
+| `CHAT_RATE_LIMIT_LONG_MAX_REQUESTS` | Yes | Chat requests allowed in the long window |
 
 ### Memory / Personalization
 
@@ -370,12 +381,12 @@ Under Docker Compose, `REDIS_URL` from `.env` is **ignored** — `docker-compose
 
 #### Setting admins (`ADMIN_USER_IDS`)
 
-This is a runtime setting: it goes in the `.env` file the server reads, never in the `Dockerfile` (`.env` is kept out of the image). The value is one or more user ids separated by commas, e.g. `ADMIN_USER_IDS=<id-1>,<id-2>`. Find an id in the Supabase dashboard under **Authentication → Users**. Ids belong to one Supabase project, so the same person has a different id in each project.
+This is a runtime setting: it goes in the `.env` file the server reads, never in the `Dockerfile`. The value is one or more user ids separated by commas, e.g. `ADMIN_USER_IDS=<id-1>,<id-2>`. Find an id in the Supabase dashboard under **Authentication → Users**. Ids belong to one Supabase project, so the same person has a different id in each project.
 
 | Where | How to set it |
 | ----- | ------------- |
 | Local (`ENV=development`) | Add `ADMIN_USER_IDS=dev-user-001` to `.env` and restart the server |
-| Dev server | Create a GitHub Actions secret named `ADMIN_USER_IDS`, then run the **Deploy main → dev** workflow. It rewrites `.env` from the repository's secrets on every deploy, so an edit made on the server is lost |
+| Dev server | Create a GitHub Actions secret named `ADMIN_USER_IDS`, then run the **Deploy main → dev** workflow (read [Dev server workflow](documentation/DEPLOYMENT.md#dev-server-workflow) first). It rewrites `.env` from the repository's secrets on every deploy, so an edit made on the server is lost |
 | Production | Add the line to `.env` on the server, then run `docker compose up -d --force-recreate api` (a plain `restart` does not re-read `.env`) |
 
 Leaving it unset is safe: learners are not affected, and the admin endpoints return `403` to everyone.
@@ -402,6 +413,38 @@ Features:
 - View consolidation history
 
 See [Memory Agent Documentation](documentation/MEMORY_AGENT.md) for details.
+
+### Daily Quiz
+
+The app's question of the day, the user's answer and their streak. Both endpoints need a token, and the user always comes from it:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /daily-quiz/today?local_date=YYYY-MM-DD&language=arabic` | The date's question, the caller's answer (null until they answer) and streak |
+| `POST /daily-quiz/answer` | Answer it; the first answer for a date is final |
+
+`local_date` is the date on the user's device. Request and response details are in the [API Reference](documentation/API_REFERENCE.md#daily-quiz).
+
+**Seeding.** Until the questions are seeded both endpoints return 503. After `alembic upgrade head`:
+
+```bash
+python scripts/seed_daily_quiz.py                              # dry run: validate the files, show what would change
+python scripts/seed_daily_quiz.py --apply                      # write questions and translations, schedule the next 28 days
+python scripts/seed_daily_quiz.py --apply --schedule-days 90   # schedule further ahead
+
+# On the server, after building the image
+docker compose run --rm api python scripts/seed_daily_quiz.py --apply
+```
+
+The script writes to the database in your `DB_*` settings and prints that host first; check it before using `--apply`. It is safe to re-run: with no edits it only adds missing dates, and a date that has a question never changes. Dates past the end of the schedule get a random active question on their first request.
+
+**Editing a question.** The content is in `scripts/daily_quiz/`:
+
+1. Change the English in `questions.json`. Keep the `key`: it identifies the question.
+2. Make the same change in all six files in `translations/`, under the same `key`. The script cannot tell that a translation is out of date.
+3. Run the script without `--apply`, check the output, then run it with `--apply`.
+
+To add a question, add it to `questions.json` with a new `key` and to the six translation files; a missing translation is a warning and the app shows English. To retire one, set `"active": false`: it gets no new dates but keeps the ones it has. Removing it from the file does not remove or deactivate it.
 
 ### Embedding Backfill
 
@@ -495,35 +538,52 @@ Host deen
 
 ### Updating the Backend (Repeatable Steps)
 
-This is the standard process whenever you push new code and want to deploy it:
+Merging to `main` deploys nothing: production changes only when someone runs these steps on the server. The order matters, because new code expects its database tables to exist. The running version keeps serving until step 7, so if a step before that fails, stop there and nothing has changed for users except any migration that already ran.
+
+Read [Before you deploy](documentation/DEPLOYMENT.md#before-you-deploy) first. It covers the `.env` check, the backup and one-off steps for a release.
 
 ```bash
-# 1. SSH into the server
+# 1. Connect to the server
 ssh deen
-
-# 2. Navigate to project
 cd ~/deen-backend
 
-# 3. Pull latest code
-git pull
+# 2. Get the latest code
+git status --short            # expect at most " M caddy/Caddyfile" (see "Caddyfile" below)
+git checkout main
+git pull --ff-only
 
-# 4. Rebuild
-docker compose down
-docker compose build --no-cache
+# 3. Build the new image (the old version keeps running)
+docker compose build
 
-# 5. Run database migrations BEFORE starting the new version — new code must
-#    never race a missing table (e.g. DEE-67's reference_translations)
+# 4. Check which database you are about to change: the part of the user name after
+#    "postgres." must be the PRODUCTION Supabase project's id
+docker compose run --rm api python -c "from db.config import settings; print(settings.DB_HOST, settings.DB_USER)"
+
+# 5. Run the database migrations
 docker compose run --rm api alembic upgrade head
+docker compose run --rm api alembic current     # expect the newest revision, marked (head)
 
-# 6. Start
+# 6. Add or update the daily quiz questions
+docker compose run --rm api python scripts/seed_daily_quiz.py            # preview, writes nothing
+docker compose run --rm api python scripts/seed_daily_quiz.py --apply
+
+# 7. Switch to the new version
 docker compose up -d
 
-# 7. Verify deployment
-docker ps                                              # containers running?
-docker logs --tail=50 deen-backend                     # no startup errors?
-curl http://127.0.0.1:8000/health                      # container healthy (loopback publish)?
-curl https://api.thedeenfoundation.com/health          # responding via Caddy?
+# 8. Verify
+docker ps                                       # deen-backend, deen-redis and deen-caddy are up
+docker logs --tail=50 deen-backend              # no startup errors
+curl https://api.thedeenfoundation.com/health   # {"status":"ok"}
+curl -s -o /dev/null -w '%{http_code}\n' "https://api.thedeenfoundation.com/daily-quiz/today?local_date=$(date -u +%F)&language=english"
 ```
+
+The last command calls a protected endpoint without a token, so **`403` is the right answer**. `404` means the old code is still running. `200` means `ENV` is not `production` and sign-in is being skipped: fix `.env` at once. Then open the app, sign in and check that today's question loads.
+
+**Run step 6 on every deploy.** It is safe to repeat, applies wording fixes and schedules the next 28 days. Without it a new database answers the quiz with `503`, and dates past the end of the schedule get a random question.
+
+**Caddyfile.** The copy in the repo names an old domain (`deen-fastapi.duckdns.org`); production needs `api.thedeenfoundation.com` on its first line, edited on the server. Never run `git reset --hard`, `git stash` or `git checkout .` there: they undo that edit, and HTTPS stops working the next time Caddy restarts.
+
+To undo a deploy, see [Rollback](#rollback).
 
 ### Redis on the server (DEE-34)
 
@@ -531,7 +591,7 @@ Redis is the `redis` service in `docker-compose.yml` (`redis:7-alpine`, containe
 
 - **Wiring**: compose sets `REDIS_URL=redis://redis:6379/0` on the `api` container, overriding whatever `REDIS_URL` is in `.env` (or in the deploy workflow's secret). No `.env` change is needed to cut over. To go back to an external Redis, add `EXTERNAL_REDIS_URL=<url>` to `.env` and run `docker compose up -d --force-recreate api`.
 - **Not exposed**: no published port — only containers on the compose network can reach it, so it runs without a password. Do not add a `ports:` entry; Docker-published ports bypass `ufw`.
-- **Cache, not a database**: persistence is off (`--save "" --appendonly no`, no volume) and memory is capped at 256 MB with `allkeys-lru`. `docker compose down` (every deploy) and host reboots empty it. This is the same state a session is already in after its `REDIS_TTL_SECONDS` idle expiry. On the streaming routes (`/chat/stream/agentic`, `/chat/stream`) history is rehydrated from Postgres on the next message, long-chat summaries are regenerated after the next turn, and rate-limit windows simply restart. The non-streaming routes (`POST /chat/agentic`, `POST /chat/`) keep history in Redis only, so a conversation on those loses its earlier context.
+- **Cache, not a database**: persistence is off (`--save "" --appendonly no`, no volume) and memory is capped at 256 MB with `allkeys-lru`. `docker compose down` and host reboots empty it. This is the same state a session is already in after its `REDIS_TTL_SECONDS` idle expiry. On the streaming routes (`/chat/stream/agentic`, `/chat/stream`) history is rehydrated from Postgres on the next message, long-chat summaries are regenerated after the next turn, and rate-limit windows simply restart. The non-streaming routes (`POST /chat/agentic`, `POST /chat/`) keep history in Redis only, so a conversation on those loses its earlier context.
 - **Startup ordering**: `core/memory.py` decides Redis-vs-in-process history once per worker at import. After a host reboot Docker restarts containers without `depends_on` ordering, so compose also sets `REDIS_STARTUP_WAIT_SECONDS=15` to let the app wait for Redis rather than latching the fallback.
 
 ```bash
@@ -631,9 +691,14 @@ cd ~
 git clone <repository-url> deen-backend
 cd deen-backend
 
-# Create .env with production values
+# Create .env with production values (needed before the first build)
 nano .env
+
+# Set the first line to: api.thedeenfoundation.com {
+nano caddy/Caddyfile
 ```
+
+Every production setting is listed in [Production `.env`](documentation/DEPLOYMENT.md#production-env).
 
 To give anyone admin access, include `ADMIN_USER_IDS` (see [Setting admins](#setting-admins-admin_user_ids)).
 
@@ -650,8 +715,9 @@ This creates `api.thedeenfoundation.com → your server`. Caddy auto-provisions 
 #### 5. Build and start
 
 ```bash
-docker compose build --no-cache
-docker compose run --rm api alembic upgrade head   # migrations BEFORE first start
+docker compose build
+docker compose run --rm api alembic upgrade head                      # tables BEFORE first start
+docker compose run --rm api python scripts/seed_daily_quiz.py --apply   # daily quiz questions
 docker compose up -d
 ```
 
@@ -659,25 +725,22 @@ docker compose up -d
 
 ### Rollback
 
+Go back to the previous code and leave the database as it is. The recent migrations only add tables and columns, so the previous version runs on the newer database.
+
 ```bash
-# SSH into server
 ssh deen
 cd ~/deen-backend
 
-# Check current and recent commits
-git log --oneline -5
-
-# Revert to a previous commit
+git log --oneline -10               # find the last commit that worked
 git checkout <COMMIT_HASH>
-
-# Rebuild and restart
-docker compose down
-docker compose build --no-cache
+docker compose build
 docker compose up -d
-
-# If a migration needs reverting
-docker exec -it deen-backend alembic downgrade -1
+curl https://api.thedeenfoundation.com/health
 ```
+
+Do not run `alembic` while on the older code: it does not know the newer migrations and stops with "Can't locate revision". The next normal deploy returns to `main` in step 2.
+
+Undoing a migration deletes data and is rarely needed. See [Undoing a migration](documentation/DEPLOYMENT.md#undoing-a-migration).
 
 ## Testing
 
@@ -693,6 +756,13 @@ pytest tests -q -v                                 # verbose
 pytest tests/test_chat_persistence_service.py -q   # async persistence (aiosqlite)
 pytest tests/test_fiqh_*.py -q                     # fiqh subsystem
 pytest tests/test_agentic_streaming_sse.py -v -s   # full agentic SSE replay
+```
+
+The daily quiz also has Postgres tests (migration, seeding, concurrent requests). They run only when `DAILY_QUIZ_TEST_DATABASE_URL` names an empty throwaway database on localhost, never on your `DB_*` settings:
+
+```bash
+DAILY_QUIZ_TEST_DATABASE_URL=postgresql://user:pass@127.0.0.1:5432/quiz_test \
+    pytest tests/db/test_daily_quiz_db.py -q
 ```
 
 ### DEE-46 verification gates
@@ -805,6 +875,7 @@ deen-backend/
 ├── api/                                  # FastAPI route handlers (thin, async)
 │   ├── account.py                       # /account
 │   ├── chat.py                          # /chat/* (uses Depends(get_db_async), DEE-45)
+│   ├── daily_quiz.py                    # /daily-quiz (async DB)
 │   ├── feedback.py                      # /feedback
 │   ├── hikmah.py                        # /hikmah/* (async pipeline calls, DEE-44)
 │   ├── memory_admin.py                  # /admin/memory
@@ -845,7 +916,7 @@ deen-backend/
 │   ├── config.py                        # Pydantic Settings (DB_USER/DB_HOST/...)
 │   ├── models/                          # 13 SQLAlchemy models
 │   ├── schemas/                         # Pydantic request/response schemas
-│   ├── repositories/                    # Data-access layer (memory profiles/events)
+│   ├── repositories/                    # Data-access layer (memory profiles/events, daily quiz)
 │   ├── routers/                         # CRUD routers (lessons, users, etc.) — sync
 │   └── crud/                            # Generic CRUDBase + per-model helpers
 ├── services/                             # Business services
@@ -855,11 +926,14 @@ deen-backend/
 │   ├── embedding_service.py             # User memory note embedding generation
 │   ├── primer_service.py                # Personalized primer generation
 │   ├── hikmah_quiz_service.py           # Hikmah elaboration + quiz logic
+│   ├── daily_quiz_service.py            # Question of the day: schedule, answers, streaks
 │   └── account_service.py               # Account management
 ├── scripts/                              # Operational + ingestion scripts
 │   ├── ingest_fiqh.py                   # Sistani PDF -> Pinecone fiqh indices
 │   │                                     # Use --encoder-only for local-only encoder regen
 │   ├── loadtest_agentic.py              # Concurrency loadtest CLI (drives DEE-46 gates)
+│   ├── daily_quiz/                      # Daily quiz questions + translations (JSON)
+│   ├── seed_daily_quiz.py               # Write them to the database + schedule dates
 │   └── reembed_pgvector.py              # Backfill pgvector embeddings
 ├── tests/
 │   ├── conftest.py                      # Test env defaults

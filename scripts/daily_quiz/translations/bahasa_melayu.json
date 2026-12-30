@@ -1,0 +1,282 @@
+{
+  "sea-parted": {
+    "question": "Untuk nabi manakah Allah membelah laut?",
+    "options": {
+      "A": "Nabi Isa",
+      "B": "Nabi Nuh",
+      "C": "Nabi Musa",
+      "D": "Nabi Ibrahim"
+    },
+    "explanation": "Allah mewahyukan kepada Nabi Musa supaya memukul laut dengan tongkatnya, lalu laut itu terbelah."
+  },
+  "swallowed-by-fish": {
+    "question": "Nabi manakah yang ditelan oleh seekor ikan besar?",
+    "options": {
+      "A": "Nabi Yunus",
+      "B": "Nabi Yusuf",
+      "C": "Nabi Ayub",
+      "D": "Nabi Lut"
+    },
+    "explanation": "Nabi Yunus ditelan oleh ikan itu dan bertasbih kepada Allah sehingga dibebaskan."
+  },
+  "built-the-ark": {
+    "question": "Nabi manakah yang diperintahkan untuk membina bahtera?",
+    "options": {
+      "A": "Nabi Hud",
+      "B": "Nabi Nuh",
+      "C": "Nabi Soleh",
+      "D": "Nabi Syuaib"
+    },
+    "explanation": "Allah menyuruh Nabi Nuh membina bahtera di bawah pengawasan-Nya dan dengan wahyu-Nya."
+  },
+  "surah-without-bismillah": {
+    "question": "Surah manakah yang tidak bermula dengan “Bismillah”?",
+    "options": {
+      "A": "Al-Fatihah",
+      "B": "Al-Kahfi",
+      "C": "Yasin",
+      "D": "At-Taubah"
+    },
+    "explanation": "Surah At-Taubah, surah kesembilan, ialah satu-satunya surah yang bermula tanpanya."
+  },
+  "fire-made-cool": {
+    "question": "Untuk nabi manakah api dijadikan sejuk dan selamat?",
+    "options": {
+      "A": "Nabi Ibrahim",
+      "B": "Nabi Musa",
+      "C": "Nabi Daud",
+      "D": "Nabi Ismail"
+    },
+    "explanation": "Allah berfirman: “Wahai api, jadilah kesejukan dan keselamatan bagi Ibrahim.”"
+  },
+  "ant-warning": {
+    "question": "Nabi manakah yang mendengar seekor semut memberi amaran kepada semut-semut lain?",
+    "options": {
+      "A": "Nabi Daud",
+      "B": "Nabi Yahya",
+      "C": "Nabi Sulaiman",
+      "D": "Nabi Zakaria"
+    },
+    "explanation": "Nabi Sulaiman tersenyum mendengar kata-kata semut itu dan bersyukur kepada Allah."
+  },
+  "zabur-scripture": {
+    "question": "Kitab suci manakah yang diberikan kepada Nabi Daud?",
+    "options": {
+      "A": "Taurat",
+      "B": "Zabur",
+      "C": "Injil",
+      "D": "Suhuf"
+    },
+    "explanation": "“Dan kepada Daud Kami berikan Zabur.”"
+  },
+  "month-quran-sent-down": {
+    "question": "Pada bulan manakah al-Quran diturunkan?",
+    "options": {
+      "A": "Muharam",
+      "B": "Rejab",
+      "C": "Syaaban",
+      "D": "Ramadan"
+    },
+    "explanation": "“Bulan Ramadan, yang padanya diturunkan al-Quran.”"
+  },
+  "laylat-al-qadr": {
+    "question": "Lailatulqadar lebih baik daripada berapa bulan?",
+    "options": {
+      "A": "Seribu",
+      "B": "Seratus",
+      "C": "Tujuh puluh",
+      "D": "Dua belas"
+    },
+    "explanation": "“Malam al-Qadar lebih baik daripada seribu bulan.”"
+  },
+  "ayat-al-tathir": {
+    "question": "Surah manakah yang mengandungi Ayat Penyucian (Ayat at-Tathir)?",
+    "options": {
+      "A": "Al-Maidah",
+      "B": "Al-Ahzab",
+      "C": "An-Nur",
+      "D": "Al-Insan"
+    },
+    "explanation": "Ayat tentang penyucian Ahlulbait terdapat dalam Surah Al-Ahzab."
+  },
+  "ayat-al-kursi": {
+    "question": "Dalam surah manakah terdapat Ayat Kursi?",
+    "options": {
+      "A": "Ali Imran",
+      "B": "Al-An'am",
+      "C": "Al-Baqarah",
+      "D": "Al-Hasyr"
+    },
+    "explanation": "Ayat Kursi ialah ayat 255 dalam Surah Al-Baqarah."
+  },
+  "she-camel": {
+    "question": "Nabi manakah yang diutus dengan seekor unta betina sebagai tanda?",
+    "options": {
+      "A": "Nabi Soleh",
+      "B": "Nabi Hud",
+      "C": "Nabi Idris",
+      "D": "Nabi Ilyas"
+    },
+    "explanation": "Nabi Soleh berkata kepada kaum Thamud: “Ini ialah unta betina Allah, sebagai tanda bagi kamu.”"
+  },
+  "people-of-ad": {
+    "question": "Nabi manakah yang diutus kepada kaum 'Ad?",
+    "options": {
+      "A": "Nabi Syuaib",
+      "B": "Nabi Lut",
+      "C": "Nabi Soleh",
+      "D": "Nabi Hud"
+    },
+    "explanation": "“Dan kepada kaum 'Ad, Kami utus saudara mereka, Hud.”"
+  },
+  "people-of-shuayb": {
+    "question": "Kepada kaum manakah Nabi Syuaib diutus?",
+    "options": {
+      "A": "Thamud",
+      "B": "Madyan",
+      "C": "'Ad",
+      "D": "Kaum Nabi Lut"
+    },
+    "explanation": "“Dan kepada kaum Madyan, Kami utus saudara mereka, Syuaib.”"
+  },
+  "people-of-the-cave": {
+    "question": "Dalam surah manakah kisah Penghuni Gua diceritakan?",
+    "options": {
+      "A": "Al-Kahfi",
+      "B": "Maryam",
+      "C": "Taha",
+      "D": "Al-Anbiya"
+    },
+    "explanation": "Surah Al-Kahfi dinamakan sempena gua tempat para pemuda itu tidur."
+  },
+  "staff-to-serpent": {
+    "question": "Tongkat siapakah yang bertukar menjadi ular yang bergerak?",
+    "options": {
+      "A": "Nabi Harun",
+      "B": "Nabi Sulaiman",
+      "C": "Nabi Ibrahim",
+      "D": "Nabi Musa"
+    },
+    "explanation": "Nabi Musa mencampakkan tongkatnya, lalu tongkat itu menjadi ular yang bergerak pantas."
+  },
+  "spoke-in-cradle": {
+    "question": "Nabi manakah yang bercakap semasa masih bayi dalam buaian?",
+    "options": {
+      "A": "Nabi Yahya",
+      "B": "Nabi Isa",
+      "C": "Nabi Ismail",
+      "D": "Nabi Yusuf"
+    },
+    "explanation": "Nabi Isa berkata dari buaian: “Sesungguhnya aku ialah hamba Allah.”"
+  },
+  "verse-of-mubahala": {
+    "question": "Dalam surah manakah terdapat Ayat Mubahalah?",
+    "options": {
+      "A": "Ali Imran",
+      "B": "An-Nisa",
+      "C": "Al-Baqarah",
+      "D": "Al-Anfal"
+    },
+    "explanation": "Ayat yang menyeru kepada mubahalah dengan “anak-anak lelaki kami, perempuan-perempuan kami dan diri kami” terdapat dalam Surah Ali Imran."
+  },
+  "verse-of-wilayah": {
+    "question": "Surah manakah yang mengandungi ayat: “Wali kamu hanyalah Allah, Rasul-Nya dan orang-orang yang beriman… yang memberikan zakat ketika mereka rukuk”?",
+    "options": {
+      "A": "At-Taubah",
+      "B": "Al-Hujurat",
+      "C": "Al-Maidah",
+      "D": "Al-Fath"
+    },
+    "explanation": "Ini ialah Ayat al-Wilayah dalam Surah Al-Maidah."
+  },
+  "shortest-surah": {
+    "question": "Surah manakah yang paling pendek dalam al-Quran?",
+    "options": {
+      "A": "Al-Ikhlas",
+      "B": "An-Nasr",
+      "C": "Al-Asr",
+      "D": "Al-Kauthar"
+    },
+    "explanation": "Surah Al-Kauthar mempunyai tiga ayat."
+  },
+  "first-word-revealed": {
+    "question": "Apakah perkataan pertama yang diwahyukan kepada Nabi?",
+    "options": {
+      "A": "“Bacalah”",
+      "B": "“Katakanlah”",
+      "C": "“Bersolatlah”",
+      "D": "“Ingatlah”"
+    },
+    "explanation": "Wahyu pertama bermula dengan: “Bacalah dengan nama Tuhanmu yang menciptakan.”"
+  },
+  "raised-kaaba-foundations": {
+    "question": "Siapakah yang meninggikan asas Kaabah bersama Nabi Ibrahim?",
+    "options": {
+      "A": "Nabi Ishaq",
+      "B": "Nabi Ismail",
+      "C": "Nabi Lut",
+      "D": "Nabi Yaakub"
+    },
+    "explanation": "Nabi Ibrahim dan Nabi Ismail bersama-sama meninggikan asas Baitullah."
+  },
+  "number-of-surahs": {
+    "question": "Berapakah jumlah surah dalam al-Quran?",
+    "options": {
+      "A": "99",
+      "B": "110",
+      "C": "114",
+      "D": "120"
+    },
+    "explanation": "Al-Quran mempunyai 114 surah, dari Al-Fatihah hingga An-Nas."
+  },
+  "thrown-into-well": {
+    "question": "Nabi manakah yang dicampakkan ke dalam perigi oleh saudara-saudaranya?",
+    "options": {
+      "A": "Nabi Yusuf",
+      "B": "Nabi Musa",
+      "C": "Nabi Yunus",
+      "D": "Nabi Isa"
+    },
+    "explanation": "Saudara-saudara Nabi Yusuf bersepakat untuk meletakkannya di dasar perigi."
+  },
+  "placed-in-river": {
+    "question": "Nabi manakah yang ibunya disuruh meletakkannya ke dalam sungai?",
+    "options": {
+      "A": "Nabi Ibrahim",
+      "B": "Nabi Nuh",
+      "C": "Nabi Yahya",
+      "D": "Nabi Musa"
+    },
+    "explanation": "Allah mengilhamkan kepada ibu Nabi Musa supaya mencampakkannya ke dalam sungai tanpa rasa takut."
+  },
+  "qibla-turned": {
+    "question": "Ke arah masjid manakah kiblat dipalingkan?",
+    "options": {
+      "A": "Masjidil Aqsa",
+      "B": "Masjidil Haram",
+      "C": "Masjid Nabawi",
+      "D": "Masjid Quba"
+    },
+    "explanation": "“Maka palingkanlah wajahmu ke arah Masjidil Haram.”"
+  },
+  "surah-of-isas-mother": {
+    "question": "Surah manakah yang dinamakan sempena ibu Nabi Isa?",
+    "options": {
+      "A": "Ali Imran",
+      "B": "An-Nisa",
+      "C": "Maryam",
+      "D": "Al-Mumtahanah"
+    },
+    "explanation": "Surah Maryam, surah kesembilan belas, dinamakan sempena namanya."
+  },
+  "people-overturned": {
+    "question": "Kota-kota kaum nabi manakah yang diterbalikkan kerana perbuatan keji mereka?",
+    "options": {
+      "A": "Nabi Lut",
+      "B": "Nabi Hud",
+      "C": "Nabi Soleh",
+      "D": "Nabi Syuaib"
+    },
+    "explanation": "Allah menterbalikkan kota-kota kaum Nabi Lut."
+  }
+}

@@ -1,0 +1,282 @@
+{
+  "sea-parted": {
+    "question": "Pour quel prophète Allah a-t-Il fendu la mer ?",
+    "options": {
+      "A": "Le prophète Issa",
+      "B": "Le prophète Nouh",
+      "C": "Le prophète Moussa",
+      "D": "Le prophète Ibrahim"
+    },
+    "explanation": "Allah a inspiré à Moussa de frapper la mer avec son bâton, et elle s’est fendue."
+  },
+  "swallowed-by-fish": {
+    "question": "Quel prophète a été avalé par un grand poisson ?",
+    "options": {
+      "A": "Le prophète Younous",
+      "B": "Le prophète Youssouf",
+      "C": "Le prophète Ayyoub",
+      "D": "Le prophète Lout"
+    },
+    "explanation": "Younous a été avalé par le poisson et a glorifié Allah jusqu’à ce qu’il soit libéré."
+  },
+  "built-the-ark": {
+    "question": "Quel prophète a reçu l’ordre de construire l’Arche ?",
+    "options": {
+      "A": "Le prophète Houd",
+      "B": "Le prophète Nouh",
+      "C": "Le prophète Salih",
+      "D": "Le prophète Chouayb"
+    },
+    "explanation": "Allah a dit à Nouh de construire l’Arche sous Ses yeux et selon Son inspiration."
+  },
+  "surah-without-bismillah": {
+    "question": "Quelle sourate ne commence pas par « Bismillah » ?",
+    "options": {
+      "A": "Al-Fatiha",
+      "B": "Al-Kahf",
+      "C": "Ya-Sin",
+      "D": "At-Tawba"
+    },
+    "explanation": "La sourate At-Tawba, la neuvième, est la seule qui s’ouvre sans cette formule."
+  },
+  "fire-made-cool": {
+    "question": "Pour quel prophète le feu a-t-il été rendu frais et sans danger ?",
+    "options": {
+      "A": "Le prophète Ibrahim",
+      "B": "Le prophète Moussa",
+      "C": "Le prophète Dawoud",
+      "D": "Le prophète Ismaïl"
+    },
+    "explanation": "Allah a dit : « Ô feu, sois fraîcheur et sécurité pour Ibrahim. »"
+  },
+  "ant-warning": {
+    "question": "Quel prophète a entendu une fourmi avertir les autres fourmis ?",
+    "options": {
+      "A": "Le prophète Dawoud",
+      "B": "Le prophète Yahya",
+      "C": "Le prophète Souleymane",
+      "D": "Le prophète Zakariya"
+    },
+    "explanation": "Souleymane a souri aux paroles de la fourmi et a remercié Allah."
+  },
+  "zabur-scripture": {
+    "question": "Quelle Écriture a été donnée au prophète Dawoud ?",
+    "options": {
+      "A": "La Tawrat",
+      "B": "Le Zabour",
+      "C": "L’Injil",
+      "D": "Les Souhouf"
+    },
+    "explanation": "« Et à Dawoud, Nous avons donné le Zabour. »"
+  },
+  "month-quran-sent-down": {
+    "question": "Au cours de quel mois le Coran a-t-il été descendu ?",
+    "options": {
+      "A": "Mouharram",
+      "B": "Rajab",
+      "C": "Chaabane",
+      "D": "Ramadan"
+    },
+    "explanation": "« Le mois de Ramadan, au cours duquel le Coran a été révélé. »"
+  },
+  "laylat-al-qadr": {
+    "question": "Laylat al-Qadr est meilleure que combien de mois ?",
+    "options": {
+      "A": "Mille",
+      "B": "Cent",
+      "C": "Soixante-dix",
+      "D": "Douze"
+    },
+    "explanation": "« La Nuit du Destin est meilleure que mille mois. »"
+  },
+  "ayat-al-tathir": {
+    "question": "Quelle sourate contient le verset de la Purification (Ayat al-Tathir) ?",
+    "options": {
+      "A": "Al-Ma’ida",
+      "B": "Al-Ahzab",
+      "C": "An-Nour",
+      "D": "Al-Insan"
+    },
+    "explanation": "Le verset sur la purification des Ahl al-Bayt se trouve dans la sourate Al-Ahzab."
+  },
+  "ayat-al-kursi": {
+    "question": "Dans quelle sourate se trouve Ayat al-Koursi ?",
+    "options": {
+      "A": "Al-Imran",
+      "B": "Al-An’am",
+      "C": "Al-Baqara",
+      "D": "Al-Hachr"
+    },
+    "explanation": "Ayat al-Koursi est le verset 255 de la sourate Al-Baqara."
+  },
+  "she-camel": {
+    "question": "Quel prophète a été envoyé avec une chamelle comme signe ?",
+    "options": {
+      "A": "Le prophète Salih",
+      "B": "Le prophète Houd",
+      "C": "Le prophète Idris",
+      "D": "Le prophète Ilyas"
+    },
+    "explanation": "Salih a dit au peuple de Thamoud : « Voici la chamelle d’Allah, un signe pour vous. »"
+  },
+  "people-of-ad": {
+    "question": "Quel prophète a été envoyé au peuple de ‘Ad ?",
+    "options": {
+      "A": "Le prophète Chouayb",
+      "B": "Le prophète Lout",
+      "C": "Le prophète Salih",
+      "D": "Le prophète Houd"
+    },
+    "explanation": "« Et aux ‘Ad, Nous avons envoyé leur frère Houd. »"
+  },
+  "people-of-shuayb": {
+    "question": "À quel peuple le prophète Chouayb a-t-il été envoyé ?",
+    "options": {
+      "A": "Thamoud",
+      "B": "Madyan",
+      "C": "‘Ad",
+      "D": "Le peuple de Lout"
+    },
+    "explanation": "« Et à Madyan, Nous avons envoyé leur frère Chouayb. »"
+  },
+  "people-of-the-cave": {
+    "question": "Dans quelle sourate est racontée l’histoire des Gens de la Caverne ?",
+    "options": {
+      "A": "Al-Kahf",
+      "B": "Maryam",
+      "C": "Ta-Ha",
+      "D": "Al-Anbiya"
+    },
+    "explanation": "La sourate Al-Kahf porte le nom de la caverne où les jeunes gens ont dormi."
+  },
+  "staff-to-serpent": {
+    "question": "Quel prophète a vu son bâton se transformer en un serpent en mouvement ?",
+    "options": {
+      "A": "Le prophète Haroun",
+      "B": "Le prophète Souleymane",
+      "C": "Le prophète Ibrahim",
+      "D": "Le prophète Moussa"
+    },
+    "explanation": "Moussa a jeté son bâton, qui est devenu un serpent se déplaçant rapidement."
+  },
+  "spoke-in-cradle": {
+    "question": "Quel prophète a parlé au berceau, alors qu’il était bébé ?",
+    "options": {
+      "A": "Le prophète Yahya",
+      "B": "Le prophète Issa",
+      "C": "Le prophète Ismaïl",
+      "D": "Le prophète Youssouf"
+    },
+    "explanation": "Issa a parlé depuis le berceau : « Je suis vraiment le serviteur d’Allah. »"
+  },
+  "verse-of-mubahala": {
+    "question": "Dans quelle sourate se trouve le verset de la Moubahala ?",
+    "options": {
+      "A": "Al-Imran",
+      "B": "An-Nisa",
+      "C": "Al-Baqara",
+      "D": "Al-Anfal"
+    },
+    "explanation": "Le verset qui appelle à la moubahala avec « nos fils, nos femmes et nous-mêmes » se trouve dans Al-Imran."
+  },
+  "verse-of-wilayah": {
+    "question": "Quelle sourate contient le verset : « Vous n’avez d’autre gardien qu’Allah, Son Messager et ceux qui croient… qui donnent la zakat alors qu’ils sont inclinés » ?",
+    "options": {
+      "A": "At-Tawba",
+      "B": "Al-Houjourat",
+      "C": "Al-Ma’ida",
+      "D": "Al-Fath"
+    },
+    "explanation": "C’est le verset de la Wilaya, dans la sourate Al-Ma’ida."
+  },
+  "shortest-surah": {
+    "question": "Quelle est la sourate la plus courte du Coran ?",
+    "options": {
+      "A": "Al-Ikhlas",
+      "B": "An-Nasr",
+      "C": "Al-Asr",
+      "D": "Al-Kawthar"
+    },
+    "explanation": "La sourate Al-Kawthar compte trois versets."
+  },
+  "first-word-revealed": {
+    "question": "Quel a été le premier mot révélé au Prophète ?",
+    "options": {
+      "A": "« Lis »",
+      "B": "« Dis »",
+      "C": "« Prie »",
+      "D": "« Souviens-toi »"
+    },
+    "explanation": "La première révélation commençait ainsi : « Lis au nom de ton Seigneur qui a créé. »"
+  },
+  "raised-kaaba-foundations": {
+    "question": "Qui a élevé les fondations de la Kaaba avec le prophète Ibrahim ?",
+    "options": {
+      "A": "Le prophète Ishaq",
+      "B": "Le prophète Ismaïl",
+      "C": "Le prophète Lout",
+      "D": "Le prophète Yaqoub"
+    },
+    "explanation": "Ibrahim et Ismaïl ont élevé ensemble les fondations de la Maison."
+  },
+  "number-of-surahs": {
+    "question": "Combien de sourates le Coran compte-t-il ?",
+    "options": {
+      "A": "99",
+      "B": "110",
+      "C": "114",
+      "D": "120"
+    },
+    "explanation": "Le Coran compte 114 sourates, d’Al-Fatiha à An-Nas."
+  },
+  "thrown-into-well": {
+    "question": "Quel prophète a été jeté dans un puits par ses frères ?",
+    "options": {
+      "A": "Le prophète Youssouf",
+      "B": "Le prophète Moussa",
+      "C": "Le prophète Younous",
+      "D": "Le prophète Issa"
+    },
+    "explanation": "Les frères de Youssouf se sont mis d’accord pour le mettre au fond du puits."
+  },
+  "placed-in-river": {
+    "question": "La mère de quel prophète a reçu l’ordre de le déposer dans le fleuve ?",
+    "options": {
+      "A": "Le prophète Ibrahim",
+      "B": "Le prophète Nouh",
+      "C": "Le prophète Yahya",
+      "D": "Le prophète Moussa"
+    },
+    "explanation": "Allah a inspiré à la mère de Moussa de le jeter dans le fleuve sans crainte."
+  },
+  "qibla-turned": {
+    "question": "Vers quelle mosquée la Qibla a-t-elle été tournée ?",
+    "options": {
+      "A": "Masjid al-Aqsa",
+      "B": "Masjid al-Haram",
+      "C": "Masjid an-Nabawi",
+      "D": "Masjid Qouba"
+    },
+    "explanation": "« Tourne donc ton visage vers al-Masjid al-Haram. »"
+  },
+  "surah-of-isas-mother": {
+    "question": "Quelle sourate porte le nom de la mère du prophète Issa ?",
+    "options": {
+      "A": "Al-Imran",
+      "B": "An-Nisa",
+      "C": "Maryam",
+      "D": "Al-Moumtahana"
+    },
+    "explanation": "La sourate Maryam, la dix-neuvième, porte son nom."
+  },
+  "people-overturned": {
+    "question": "Les cités du peuple de quel prophète ont été renversées à cause de l’indécence de leurs habitants ?",
+    "options": {
+      "A": "Le prophète Lout",
+      "B": "Le prophète Houd",
+      "C": "Le prophète Salih",
+      "D": "Le prophète Chouayb"
+    },
+    "explanation": "Allah a renversé de fond en comble les cités du peuple de Lout."
+  }
+}

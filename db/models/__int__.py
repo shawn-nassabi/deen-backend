@@ -10,6 +10,7 @@ from .lesson_page_quiz_choices import LessonPageQuizChoice
 from .lesson_page_quiz_attempts import LessonPageQuizAttempt
 from .chat_sessions import ChatSession
 from .chat_messages import ChatMessage
+from .daily_quiz import DailyQuizAnswer, DailyQuizQuestion, DailyQuizSchedule, DailyQuizTranslation
 
 __all__ = [
     "Lesson",
@@ -25,4 +26,8 @@ __all__ = [
     "LessonPageQuizAttempt",
     "ChatSession",
     "ChatMessage",
+    "DailyQuizAnswer",
+    "DailyQuizQuestion",
+    "DailyQuizSchedule",
+    "DailyQuizTranslation",
 ]
