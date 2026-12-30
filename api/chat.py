@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +13,7 @@ from core.auth import auth
 from core.memory import make_history
 from core.rate_limit import enforce_chat_rate_limit
 from agents.config.agent_config import AgentConfig
+from core.effort_level import EFFORT_QUICK
 from services import chat_persistence_service
 import logging
 from core.context import correlation_id as correlation_id_ctx
@@ -28,6 +29,49 @@ def _extract_user_id(credentials: Optional[JWTAuthorizationCredentials]) -> Opti
     if not credentials:
         return None
     return credentials.claims.get("sub")
+
+
+def _build_agent_config(
+    config_dict: Optional[Dict[str, Any]],
+    effort_level: str,
+    *,
+    corr_id: Optional[str],
+    session_id: str,
+    endpoint: str,
+) -> Optional[AgentConfig]:
+    """Build the per-request AgentConfig for the agentic routes (DEE-61).
+
+    - The top-level `effort_level` request field is the ONLY public way to set
+      the level: an `effort_level` key nested in `config` is dropped first, so
+      a bad nested value can never make the parse fallback below discard the
+      whole client config.
+    - A config that fails to parse falls back to the default config (as before).
+    - Returns None (the pipeline's default config) when there is no config and
+      the level is the default, so the high path is unchanged.
+    """
+    agent_config: Optional[AgentConfig] = None
+    if config_dict:
+        cleaned = (
+            {k: v for k, v in config_dict.items() if k != "effort_level"}
+            if isinstance(config_dict, dict)
+            else config_dict
+        )
+        try:
+            agent_config = AgentConfig.from_dict(cleaned)
+        except Exception:
+            logger.warning(
+                "Config parse error, using default config",
+                extra={
+                    "correlation_id": corr_id,
+                    "session_id": session_id,
+                    "endpoint": endpoint,
+                },
+            )
+    if effort_level == EFFORT_QUICK:
+        agent_config = (agent_config or AgentConfig()).model_copy(
+            update={"effort_level": EFFORT_QUICK}
+        )
+    return agent_config
 
 
 def _require_user_id(credentials: JWTAuthorizationCredentials) -> str:
@@ -159,8 +203,15 @@ async def chat_pipeline_agentic_ep(
             "temperature": 0.7
           },
           "max_iterations": 3
-        }
+        },
+        "effort_level": "high"  // Optional (DEE-61): "high" (default) | "quick"
       }
+
+    effort_level (DEE-61): "quick" gives a faster, shorter, cheaper answer to
+    non-fiqh questions (one retrieval round, fewer references, lower model
+    effort). UI labels such as "Quick response" / "High effort" are accepted;
+    any other value is a 422. Fiqh questions always run at "high". Only the
+    top-level field counts; an effort_level inside "config" is ignored.
     
     Returns:
       Streaming response with AI-generated answer and references
@@ -170,6 +221,8 @@ async def chat_pipeline_agentic_ep(
     session_id = (getattr(request, "session_id", "") or "").strip()
     target_language = (getattr(request, "language", "") or "english").strip()
     config_dict = getattr(request, "config", None)
+    # DEE-61: already validated/normalised by ChatRequest ("high" | "quick").
+    effort_level = getattr(request, "effort_level", None) or "high"
 
     if not user_query:
         raise HTTPException(status_code=400, detail="Please provide an appropriate query.")
@@ -187,6 +240,7 @@ async def chat_pipeline_agentic_ep(
                 "endpoint": "/chat/stream/agentic",
                 "user_id": user_id,
                 "query_length": len(user_query),
+                "effort_level": effort_level,
             },
         )
         runtime_session_id = session_id
@@ -203,20 +257,15 @@ async def chat_pipeline_agentic_ep(
                 user_query=user_query,
             )
 
-        # Parse config if provided
-        agent_config = None
-        if config_dict:
-            try:
-                agent_config = AgentConfig.from_dict(config_dict)
-            except Exception as e:
-                logger.warning(
-                    "Config parse error, using default config",
-                    extra={
-                        "correlation_id": corr_id,
-                        "session_id": session_id,
-                        "endpoint": "/chat/stream/agentic",
-                    },
-                )
+        # Parse config if provided; effort_level comes from the top-level
+        # request field only (DEE-61).
+        agent_config = _build_agent_config(
+            config_dict,
+            effort_level,
+            corr_id=corr_id,
+            session_id=session_id,
+            endpoint="/chat/stream/agentic",
+        )
 
         # Returns a StreamingResponse from the agentic pipeline
         response = await pipeline_langgraph.chat_pipeline_streaming_agentic(
@@ -269,7 +318,9 @@ async def chat_pipeline_agentic_non_stream_ep(
     
     Returns complete response after agent finishes execution.
     
-    Expects same format as /stream/agentic but returns JSON instead of streaming.
+    Expects same format as /stream/agentic but returns JSON instead of streaming,
+    including the optional top-level "effort_level" ("high" default | "quick";
+    DEE-61, fiqh questions always run at "high").
     """
     corr_id = correlation_id_ctx.get()
     user_id = _extract_user_id(credentials)
@@ -277,6 +328,8 @@ async def chat_pipeline_agentic_non_stream_ep(
     session_id = (getattr(request, "session_id", "") or "").strip()
     target_language = (getattr(request, "language", "") or "english").strip()
     config_dict = getattr(request, "config", None)
+    # DEE-61: already validated/normalised by ChatRequest ("high" | "quick").
+    effort_level = getattr(request, "effort_level", None) or "high"
 
     if not user_query:
         raise HTTPException(status_code=400, detail="Please provide an appropriate query.")
@@ -292,24 +345,20 @@ async def chat_pipeline_agentic_non_stream_ep(
             "endpoint": "/chat/agentic",
             "user_id": user_id,
             "query_length": len(user_query),
+            "effort_level": effort_level,
         },
     )
 
     try:
-        # Parse config if provided
-        agent_config = None
-        if config_dict:
-            try:
-                agent_config = AgentConfig.from_dict(config_dict)
-            except Exception as e:
-                logger.warning(
-                    "Config parse error, using default config",
-                    extra={
-                        "correlation_id": corr_id,
-                        "session_id": session_id,
-                        "endpoint": "/chat/agentic",
-                    },
-                )
+        # Parse config if provided; effort_level comes from the top-level
+        # request field only (DEE-61).
+        agent_config = _build_agent_config(
+            config_dict,
+            effort_level,
+            corr_id=corr_id,
+            session_id=session_id,
+            endpoint="/chat/agentic",
+        )
 
         # Get response from agentic pipeline (async since DEE-41)
         result = await pipeline_langgraph.chat_pipeline_agentic(

@@ -2,6 +2,8 @@
 Configuration classes for the LangGraph agentic pipeline.
 """
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 from core.config import LARGE_LLM
 
@@ -101,6 +103,14 @@ class AgentConfig(BaseModel):
         description="Maximum number of agent iterations"
     )
     
+    # DEE-61: per-request answer effort. Set by api/chat.py from the
+    # top-level ChatRequest.effort_level only (a nested config value is
+    # dropped). Fiqh turns ignore it (core.effort_level.effective_effort_level).
+    effort_level: Literal["high", "quick"] = Field(
+        default="high",
+        description="Answer effort: 'high' (default) or 'quick' (non-fiqh only)",
+    )
+
     # Token-cost DEE-60 Phase 1: enable_classification / enable_translation /
     # enable_enhancement / stream_intermediate_steps were removed — defined
     # since the first agent version but never read by any code path. Clients

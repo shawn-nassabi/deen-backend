@@ -17,6 +17,7 @@ Run:
     python scripts/token_bench.py --label phase-0-baseline
     python scripts/token_bench.py --label phase-0-fiqh --slice fiqh
     python scripts/token_bench.py --ids gen-patience,fiqh-shrimp --no-snapshot
+    python scripts/token_bench.py --label dee61-quick --effort-level quick   # DEE-61 quick vs high
 
     # A/B LLM-judge between two recorded runs (same golden ids, blind pairs):
     python scripts/token_bench.py --judge phase-0-baseline phase-1-candidate
@@ -140,8 +141,18 @@ def _parse_sse(raw: str) -> List[Tuple[str, Any]]:
     return events
 
 
-async def _drive_turn(client, url: str, query: str, session_id: str, language: str) -> Dict[str, Any]:
+async def _drive_turn(
+    client,
+    url: str,
+    query: str,
+    session_id: str,
+    language: str,
+    effort_level: Optional[str] = None,
+) -> Dict[str, Any]:
     body = {"user_query": query, "session_id": session_id, "language": language}
+    if effort_level:
+        # DEE-61: omitted unless --effort-level is given (server default: high).
+        body["effort_level"] = effort_level
     started = time.perf_counter()
     chunks: List[str] = []
     async with client.stream("POST", f"{url}/chat/stream/agentic", json=body) as resp:
@@ -392,7 +403,8 @@ async def run_bench(args) -> Dict[str, Any]:
             for turn_query in entry["turns"]:
                 print(f"[{i}/{len(selected)}] {entry['id']}: {turn_query[:70]}", flush=True)
                 turn = await _drive_turn(
-                    client, args.url, turn_query, session_id, entry["language"]
+                    client, args.url, turn_query, session_id, entry["language"],
+                    effort_level=getattr(args, "effort_level", None),
                 )
                 turns.append(turn)
                 if not turn["usage_present"]:
@@ -435,6 +447,7 @@ async def run_bench(args) -> Dict[str, Any]:
     return {
         "label": args.label,
         "mode": "token-bench",
+        "effort_level": getattr(args, "effort_level", None),
         "url": args.url,
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "models": run_models,
@@ -671,6 +684,12 @@ def parse_args(argv=None):
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--emit-snapshot", default=DEFAULT_SNAPSHOT)
     parser.add_argument("--no-snapshot", action="store_true")
+    parser.add_argument(
+        "--effort-level",
+        choices=["high", "quick"],
+        default=None,
+        help="DEE-61: send effort_level in every request (omitted by default = server default high)",
+    )
     parser.add_argument(
         "--judge",
         nargs=2,

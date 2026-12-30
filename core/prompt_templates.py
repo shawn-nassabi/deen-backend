@@ -125,24 +125,54 @@ def _with_history_cache_marker(message):
     return marked
 
 
+# DEE-61: short-answer directive for `effort_level=quick` (non-fiqh only).
+# It rides the DYNAMIC final human message, before the "User Query:" line,
+# so the cached static system block stays byte-identical. It narrows length
+# and structure only; it restates that every other system instruction holds.
+QUICK_ANSWER_DIRECTIVE = (
+    "Quick answer mode: the user asked for a short, straight-to-the-point answer. "
+    "This replaces the usual 300-600 word guidance: aim for about 150 words and "
+    "never more than about 200. Lead with the direct answer in the first sentence, "
+    "then support it with the best reference: one strong reference is enough when "
+    "it settles the question, and never cite more than three. No headings, long "
+    "lists or background sections, and end with one short suggested follow-up "
+    "question instead of 2-3. Every other instruction still applies: ground the "
+    "answer in the provided references exactly as described above (never "
+    "fabricate sources), keep the same warm scholarly tone and the Twelver Shia "
+    "perspective, quote references in bold and italic with their full citation, "
+    "answer in the target language, and never trade accuracy for brevity."
+)
+
+# Same dynamic block with the directive inserted just before "User Query:".
+_GENERATOR_DYNAMIC_TEMPLATE_QUICK = _GENERATOR_DYNAMIC_TEMPLATE.replace(
+    "\n\nUser Query: {query}",
+    f"\n\n{QUICK_ANSWER_DIRECTIVE}\n\nUser Query: {{query}}",
+)
+
+
 def generator_messages(
     query: str,
     references: str,
     target_language: str = "english",
     chat_history: list | None = None,
+    *,
+    concise: bool = False,
 ) -> list:
     if chat_history is None:
         chat_history = []
 
     if not _cache_v2_enabled():
         # Legacy shape: everything interpolated into the system message.
+        user_text = generatorUserTemplate.format(query=query)
+        if concise:
+            user_text = f"{QUICK_ANSWER_DIRECTIVE}\n\n{user_text}"
         return [
             SystemMessage(content=generatorSystemTemplate.format(
                 target_language=target_language,
                 references=references,
             )),
             *chat_history,
-            HumanMessage(content=generatorUserTemplate.format(query=query)),
+            HumanMessage(content=user_text),
         ]
 
     history = list(chat_history)
@@ -157,7 +187,9 @@ def generator_messages(
             }
         ]),
         *history,
-        HumanMessage(content=_GENERATOR_DYNAMIC_TEMPLATE.format(
+        HumanMessage(content=(
+            _GENERATOR_DYNAMIC_TEMPLATE_QUICK if concise else _GENERATOR_DYNAMIC_TEMPLATE
+        ).format(
             target_language=target_language,
             references=references,
             query=query,

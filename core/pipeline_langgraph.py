@@ -19,6 +19,7 @@ from core import utils
 import logging
 from core.context import correlation_id as correlation_id_ctx, fiqh_status_queue
 from core.sentry import record_cache_metrics_breadcrumb
+from core.effort_level import DEFAULT_EFFORT_LEVEL, EFFORT_QUICK, effective_effort_level
 from core.llm_response import (
     INCOMPLETE_ANSWER_NOTICE,
     LLM_EMPTY_MESSAGE,
@@ -123,7 +124,7 @@ def sse_event(event_type: str, data: dict) -> str:
     return f"event: {event_type}\ndata: {json.dumps(data)}\n\n"
 
 
-def _emit_cache_metrics_breadcrumb(final_state) -> None:
+def _emit_cache_metrics_breadcrumb(final_state, effort_level: Optional[str] = None) -> None:
     """Compute per-turn cache efficiency ratio and emit Sentry breadcrumb.
 
     Phase 19 (D-05, D-06, D-08, D-09):
@@ -163,6 +164,13 @@ def _emit_cache_metrics_breadcrumb(final_state) -> None:
             "output_tokens_total": totals["output_tokens"],
             "usage_by_site": per_site,
         }
+    # DEE-61: the EFFECTIVE effort level (a fiqh turn is always high, whatever
+    # was requested), attached only when it is not the default so the default
+    # breadcrumb shape is unchanged.
+    if effort_level:
+        effective = effective_effort_level(final_state, effort_level)
+        if effective != DEFAULT_EFFORT_LEVEL:
+            extra_kwargs["effort_level"] = effective
     record_cache_metrics_breadcrumb(
         cache_efficiency_ratio=ratio,
         cache_read_tokens=sum_read,
@@ -419,7 +427,7 @@ async def chat_pipeline_streaming_agentic(
 
             if final_state is None:
                 yield sse_event("error", {"message": "No response generated."})
-                _emit_cache_metrics_breadcrumb(final_state)
+                _emit_cache_metrics_breadcrumb(final_state, agent_config.effort_level)
                 usage_evt = _maybe_usage_sse()
                 if usage_evt:
                     yield usage_evt
@@ -441,7 +449,7 @@ async def chat_pipeline_streaming_agentic(
                     assistant_text=assistant_text,
                 )
                 history_written = True
-                _emit_cache_metrics_breadcrumb(final_state)
+                _emit_cache_metrics_breadcrumb(final_state, agent_config.effort_level)
                 usage_evt = _maybe_usage_sse()
                 if usage_evt:
                     yield usage_evt
@@ -593,7 +601,18 @@ async def chat_pipeline_streaming_agentic(
                         yield sse_event("status", {"step": "generate_response", "message": "Preparing answer..."})
 
                         references = utils.compact_format_references(all_docs)
-                        chat_model = chat_models.get_generator_model()
+                        # DEE-61: quick (non-fiqh only) asks for a short answer
+                        # and the quick generator model. The high path makes
+                        # exactly the same calls as before.
+                        quick = (
+                            effective_effort_level(final_state, agent_config.effort_level)
+                            == EFFORT_QUICK
+                        )
+                        chat_model = (
+                            chat_models.get_generator_model(quick=True)
+                            if quick
+                            else chat_models.get_generator_model()
+                        )
                         from core.history_budget import GENERATION_BUDGET, budget_messages
                         from services.summary_service import prepend_summary_if_truncated
                         full_history = await amake_history(runtime_session_id).aget_messages()
@@ -607,6 +626,7 @@ async def chat_pipeline_streaming_agentic(
                             references=references,
                             target_language=target_language,
                             chat_history=history_messages,
+                            **({"concise": True} if quick else {}),
                         )
 
                         response_tokens = []
@@ -660,7 +680,7 @@ async def chat_pipeline_streaming_agentic(
                     quran_json = await utils.aformat_quran_references_as_json(quran_docs, target_language)
                     yield sse_event("quran_references", {"references": quran_json})
 
-            _emit_cache_metrics_breadcrumb(final_state)
+            _emit_cache_metrics_breadcrumb(final_state, agent_config.effort_level)
             usage_evt = _maybe_usage_sse()
             if usage_evt:
                 yield usage_evt
@@ -713,7 +733,7 @@ async def chat_pipeline_streaming_agentic(
                 })
             else:
                 yield sse_event("error", {"message": "An error occurred. Please try again."})
-            _emit_cache_metrics_breadcrumb(final_state)
+            _emit_cache_metrics_breadcrumb(final_state, agent_config.effort_level)
             usage_evt = _maybe_usage_sse()
             if usage_evt:
                 yield usage_evt

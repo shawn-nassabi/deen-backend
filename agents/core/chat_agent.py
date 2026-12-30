@@ -38,6 +38,7 @@ from core.config import ANTHROPIC_API_KEY
 import logging
 from core.context import correlation_id as correlation_id_ctx
 from core.chat_models import anthropic_request_kwargs, make_cached_system_message
+from core.effort_level import EFFORT_QUICK, effective_effort_level
 from core.token_telemetry import record_llm_usage
 from core.llm_response import (
     LLM_EMPTY_MESSAGE,
@@ -61,6 +62,24 @@ async def _retry_ainvoke(llm, messages):
     around LangGraph node LLM calls without each node redefining its own
     retry-decorated wrapper. Each invocation is a fresh retry context."""
     return await llm.ainvoke(messages)
+
+
+# DEE-61: `effort_level=quick` (non-fiqh only) — at most 2 planner LLM calls
+# (translate/enhance first, then retrieve) and one retrieval round with fewer
+# documents. Floors stay as in high mode (shia >= 1, sunni/quran >= 0).
+QUICK_MAX_PLANNER_CALLS = 2
+QUICK_SHIA_DOC_CAP = 3
+QUICK_SUNNI_DOC_CAP = 1
+QUICK_QURAN_DOC_CAP = 2
+# Appended to the DYNAMIC initial human message only (never to
+# AGENT_SYSTEM_PROMPT or tool docstrings — they are the cached prefix).
+QUICK_PLANNER_HINT = (
+    "Quick mode: run a single retrieval round. Issue every retrieval call you need "
+    "together in this turn, keep to the default retrieval counts above, skip query "
+    "enhancement unless the question cannot be understood without earlier context, "
+    "and do not plan follow-up searches. If the question must first be translated "
+    "(or enhanced), do only that now and retrieve in your next turn."
+)
 
 
 def _clamp_doc_count(value, lo: int, hi: int) -> int:
@@ -110,6 +129,13 @@ class ChatAgent:
         # Client-overridable; strip once so the id sent and the id the
         # settings table matches are the same.
         agent_model = (self.config.model.agent_model or "").strip()
+        # DEE-61: quick requests run the planner at the quick model effort.
+        # The high path calls anthropic_request_kwargs exactly as before.
+        effort_kwargs = (
+            {"effort_level": EFFORT_QUICK}
+            if self.config.effort_level == EFFORT_QUICK
+            else {}
+        )
         llm = ChatAnthropic(
             model=agent_model,
             api_key=ANTHROPIC_API_KEY,
@@ -123,6 +149,7 @@ class ChatAgent:
             **anthropic_request_kwargs(
                 agent_model,
                 temperature=self.config.model.temperature,
+                **effort_kwargs,
             ),
         )
         # Build a bind_tools list with the last tool replaced by the cached Anthropic dict.
@@ -253,11 +280,36 @@ class ChatAgent:
     async def _agent_node(self, state: ChatState) -> ChatState:
         logger.debug("Agent node iteration", extra={"correlation_id": correlation_id_ctx.get(), "iteration": state["iterations"]})
 
+        quick = self._is_quick(state)
+        if quick and self._has_any_documents(state):
+            # DEE-61: quick mode stops after the first retrieval round —
+            # no planner LLM call. Nothing is appended to messages (the last
+            # message is the ToolMessage, which has no tool_calls), so
+            # _should_continue routes to "end" (streaming) / "generate".
+            # Runs before the max-iterations check: no spurious error.
+            logger.debug("Quick mode: retrieval round done, skipping planner", extra={"correlation_id": correlation_id_ctx.get()})
+            state["ready_to_answer"] = True
+            return state
+
+        max_iterations = (
+            min(self.config.max_iterations, QUICK_MAX_PLANNER_CALLS)
+            if quick
+            else self.config.max_iterations
+        )
+        if quick and state["iterations"] >= max_iterations and not state.get("retrieval_attempts"):
+            # DEE-61: the quick planner budget went on translate/enhance and
+            # nothing was retrieved. Make no further planner call and record
+            # no error: with no tool_calls, no documents and no retrieval
+            # attempts, _should_continue routes to fallback_retrieval, so the
+            # turn is still grounded instead of ending on the canned fallback.
+            logger.debug("Quick mode: planner budget spent before retrieval, using fallback retrieval", extra={"correlation_id": correlation_id_ctx.get()})
+            return state
+
         state["iterations"] += 1
-        if state["iterations"] > self.config.max_iterations:
-            logger.debug("Max iterations reached", extra={"correlation_id": correlation_id_ctx.get(), "max_iterations": self.config.max_iterations})
+        if state["iterations"] > max_iterations:
+            logger.debug("Max iterations reached", extra={"correlation_id": correlation_id_ctx.get(), "max_iterations": max_iterations})
             state["should_end"] = True
-            state["errors"].append(f"Max iterations ({self.config.max_iterations}) reached")
+            state["errors"].append(f"Max iterations ({max_iterations}) reached")
             return state
 
         def _filter_spurious(msgs):
@@ -499,10 +551,9 @@ class ChatAgent:
                 # Enhancement is best-effort: retrieve with the working query.
                 logger.error("Fallback enhancement error", exc_info=True, extra={"correlation_id": correlation_id_ctx.get(), "error": str(exc)})
 
-        retrieval_config = self._get_retrieval_config(state)
-        num_documents = _clamp_doc_count(
-            retrieval_config.get("shia_doc_count", self.config.retrieval.shia_doc_count), 1, 10
-        )
+        # DEE-61: _default_doc_counts is the configured Shia count in high mode
+        # (unchanged) and the quick cap in quick mode.
+        num_documents = _clamp_doc_count(self._default_doc_counts(state)[0], 1, 10)
         try:
             result_data = self._parse_tool_payload(
                 await retrieve_shia_documents_tool.ainvoke({
@@ -557,6 +608,10 @@ class ChatAgent:
 
         all_docs = state["retrieved_docs"] + state.get("quran_docs", [])
         references = utils.compact_format_references(all_docs)
+        # DEE-61: same quick generation settings as the streaming pipeline;
+        # the high path makes exactly the same calls as before.
+        quick = self._is_quick(state)
+        quick_kwargs = {"concise": True} if quick else {}
         chat_history = await self._aload_generation_history(
             state.get("runtime_session_id") or state["session_id"]
         )
@@ -565,12 +620,13 @@ class ChatAgent:
             references=references,
             target_language=state["target_language"],
             chat_history=chat_history,
+            **quick_kwargs,
         )
 
         try:
             from core.chat_models import get_generator_model
 
-            llm = get_generator_model()
+            llm = get_generator_model(quick=True) if quick else get_generator_model()
             response = await _retry_ainvoke(llm, generation_messages)
             record_llm_usage("generation_nonstream", response)
             try:
@@ -837,21 +893,45 @@ class ChatAgent:
         return "end"
 
     def _build_initial_user_message(self, state: ChatState) -> str:
-        retrieval_config = self._get_retrieval_config(state)
+        shia_default, sunni_default, quran_default = self._default_doc_counts(state)
         parts = [
             f"User query: {state['user_query']}",
             f"Working query: {state['working_query']}",
             f"Runtime session key: {state['runtime_session_id']}",
             (
                 "Default retrieval counts: "
-                f"Shia={retrieval_config.get('shia_doc_count', self.config.retrieval.shia_doc_count)}, "
-                f"Sunni={retrieval_config.get('sunni_doc_count', self.config.retrieval.sunni_doc_count)}, "
-                f"Quran/Tafsir={retrieval_config.get('quran_doc_count', self.config.retrieval.quran_doc_count)}"
+                f"Shia={shia_default}, "
+                f"Sunni={sunni_default}, "
+                f"Quran/Tafsir={quran_default}"
             ),
         ]
         if state["target_language"] != "english":
             parts.append(f"User's preferred language: {state['target_language']}")
+        if self._is_quick(state):
+            parts.append(QUICK_PLANNER_HINT)
         return "\n".join(parts)
+
+    def _is_quick(self, state: ChatState) -> bool:
+        """DEE-61: quick mode applies to non-fiqh turns only (the planner and
+        non-fiqh generation; the fiqh nodes never call this)."""
+        # getattr: some tests build bare agents via ChatAgent.__new__.
+        requested = getattr(getattr(self, "config", None), "effort_level", None)
+        return effective_effort_level(state, requested) == EFFORT_QUICK
+
+    def _default_doc_counts(self, state: ChatState):
+        """Per-source default retrieval counts (shia, sunni, quran).
+
+        High: the configured counts, exactly as before. Quick (DEE-61):
+        min(configured, quick cap)."""
+        retrieval_config = self._get_retrieval_config(state)
+        shia = retrieval_config.get("shia_doc_count", self.config.retrieval.shia_doc_count)
+        sunni = retrieval_config.get("sunni_doc_count", self.config.retrieval.sunni_doc_count)
+        quran = retrieval_config.get("quran_doc_count", self.config.retrieval.quran_doc_count)
+        if self._is_quick(state):
+            shia = _clamp_doc_count(shia, 1, QUICK_SHIA_DOC_CAP)
+            sunni = _clamp_doc_count(sunni, 0, QUICK_SUNNI_DOC_CAP)
+            quran = _clamp_doc_count(quran, 0, QUICK_QURAN_DOC_CAP)
+        return shia, sunni, quran
 
     def _build_iteration_summary(self, state: ChatState) -> str:
         attempts = state.get("retrieval_attempts", [])
@@ -887,7 +967,12 @@ class ChatAgent:
         return "\n".join(lines)
 
     def _apply_tool_call_defaults(self, state: ChatState, tool_calls: List[Dict[str, Any]]) -> None:
-        retrieval_config = self._get_retrieval_config(state)
+        shia_default, sunni_default, quran_default = self._default_doc_counts(state)
+        # DEE-61: quick mode lowers the clamp ceilings to the quick caps.
+        if self._is_quick(state):
+            shia_hi, sunni_hi, quran_hi = QUICK_SHIA_DOC_CAP, QUICK_SUNNI_DOC_CAP, QUICK_QURAN_DOC_CAP
+        else:
+            shia_hi, sunni_hi, quran_hi = 10, 5, 5
         for tool_call in tool_calls:
             if not isinstance(tool_call, dict):
                 continue
@@ -901,16 +986,16 @@ class ChatAgent:
                 args.setdefault("session_id", state["runtime_session_id"])
             elif tool_name == "retrieve_shia_documents_tool":
                 args.setdefault("query", state["working_query"])
-                args.setdefault("num_documents", retrieval_config.get("shia_doc_count", self.config.retrieval.shia_doc_count))
-                args["num_documents"] = _clamp_doc_count(args.get("num_documents"), 1, 10)
+                args.setdefault("num_documents", shia_default)
+                args["num_documents"] = _clamp_doc_count(args.get("num_documents"), 1, shia_hi)
             elif tool_name == "retrieve_sunni_documents_tool":
                 args.setdefault("query", state["working_query"])
-                args.setdefault("num_documents", retrieval_config.get("sunni_doc_count", self.config.retrieval.sunni_doc_count))
-                args["num_documents"] = _clamp_doc_count(args.get("num_documents"), 0, 5)
+                args.setdefault("num_documents", sunni_default)
+                args["num_documents"] = _clamp_doc_count(args.get("num_documents"), 0, sunni_hi)
             elif tool_name == "retrieve_quran_tafsir_tool":
                 args.setdefault("query", state["working_query"])
-                args.setdefault("num_documents", retrieval_config.get("quran_doc_count", self.config.retrieval.quran_doc_count))
-                args["num_documents"] = _clamp_doc_count(args.get("num_documents"), 0, 5)
+                args.setdefault("num_documents", quran_default)
+                args["num_documents"] = _clamp_doc_count(args.get("num_documents"), 0, quran_hi)
 
     def _record_retrieval_result(self, state: ChatState, result_data: Dict[str, Any], tool_name: str) -> None:
         source = result_data.get("source") or tool_name.replace("retrieve_", "").replace("_tool", "")
