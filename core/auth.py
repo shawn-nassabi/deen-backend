@@ -12,9 +12,14 @@ from models.JWTBearer import (
     JWTAuthorizationCredentials,
 )
 
+# Supabase Auth's base URL, which is also the `iss` claim of every token it signs.
+JWT_ISSUER = f"{(SUPABASE_URL or '').rstrip('/')}/auth/v1"
+# The `aud` claim Supabase gives signed-in users.
+JWT_AUDIENCE = "authenticated"
+
 jwks = JWKS.model_validate(
     requests.get(
-        f"{SUPABASE_URL}/auth/v1/.well-known/jwks.json"
+        f"{JWT_ISSUER}/.well-known/jwks.json"
     ).json()
 )
 
@@ -34,4 +39,4 @@ class UserScopedBearer(DevBypassBearer):
 
 # Single auth dependency: dev bypass in development, strict in production.
 # Routes import only `auth` — optional_auth is no longer needed.
-auth = UserScopedBearer(jwks, env=ENV)
+auth = UserScopedBearer(jwks, env=ENV, issuer=JWT_ISSUER, audience=JWT_AUDIENCE)
