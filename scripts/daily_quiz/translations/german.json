@@ -1,0 +1,282 @@
+{
+  "sea-parted": {
+    "question": "Für welchen Propheten teilte Allah das Meer?",
+    "options": {
+      "A": "Prophet Isa",
+      "B": "Prophet Nuh",
+      "C": "Prophet Musa",
+      "D": "Prophet Ibrahim"
+    },
+    "explanation": "Allah gab Musa ein, mit seinem Stab auf das Meer zu schlagen, und es teilte sich."
+  },
+  "swallowed-by-fish": {
+    "question": "Welcher Prophet wurde von einem großen Fisch verschluckt?",
+    "options": {
+      "A": "Prophet Yunus",
+      "B": "Prophet Yusuf",
+      "C": "Prophet Ayyub",
+      "D": "Prophet Lut"
+    },
+    "explanation": "Yunus wurde von dem Fisch verschluckt und pries Allah, bis er befreit wurde."
+  },
+  "built-the-ark": {
+    "question": "Welcher Prophet erhielt den Befehl, die Arche zu bauen?",
+    "options": {
+      "A": "Prophet Hud",
+      "B": "Prophet Nuh",
+      "C": "Prophet Salih",
+      "D": "Prophet Schu'aib"
+    },
+    "explanation": "Allah trug Nuh auf, die Arche unter Seinen Augen und nach Seiner Eingebung zu bauen."
+  },
+  "surah-without-bismillah": {
+    "question": "Welche Sure beginnt nicht mit „Bismillah“?",
+    "options": {
+      "A": "Al-Fatiha",
+      "B": "Al-Kahf",
+      "C": "Yasin",
+      "D": "At-Tauba"
+    },
+    "explanation": "Die Sure At-Tauba, die neunte Sure, ist die einzige, die nicht damit beginnt."
+  },
+  "fire-made-cool": {
+    "question": "Für welchen Propheten wurde das Feuer kühl und sicher gemacht?",
+    "options": {
+      "A": "Prophet Ibrahim",
+      "B": "Prophet Musa",
+      "C": "Prophet Dawud",
+      "D": "Prophet Ismail"
+    },
+    "explanation": "Allah sprach: „O Feuer, sei Kühle und Sicherheit für Ibrahim.“"
+  },
+  "ant-warning": {
+    "question": "Welcher Prophet hörte, wie eine Ameise die anderen Ameisen warnte?",
+    "options": {
+      "A": "Prophet Dawud",
+      "B": "Prophet Yahya",
+      "C": "Prophet Sulaiman",
+      "D": "Prophet Zakariya"
+    },
+    "explanation": "Sulaiman lächelte über die Worte der Ameise und dankte Allah."
+  },
+  "zabur-scripture": {
+    "question": "Welche heilige Schrift wurde dem Propheten Dawud gegeben?",
+    "options": {
+      "A": "Die Taurat",
+      "B": "Der Zabur",
+      "C": "Das Indschil",
+      "D": "Die Suhuf"
+    },
+    "explanation": "„Und Dawud gaben Wir den Zabur.“"
+  },
+  "month-quran-sent-down": {
+    "question": "In welchem Monat wurde der Quran herabgesandt?",
+    "options": {
+      "A": "Muharram",
+      "B": "Radschab",
+      "C": "Scha'ban",
+      "D": "Ramadan"
+    },
+    "explanation": "„Der Monat Ramadan, in dem der Quran herabgesandt wurde.“"
+  },
+  "laylat-al-qadr": {
+    "question": "Die Lailat al-Qadr ist besser als wie viele Monate?",
+    "options": {
+      "A": "Tausend",
+      "B": "Hundert",
+      "C": "Siebzig",
+      "D": "Zwölf"
+    },
+    "explanation": "„Die Nacht der Bestimmung ist besser als tausend Monate.“"
+  },
+  "ayat-al-tathir": {
+    "question": "Welche Sure enthält den Reinigungsvers (Ayat at-Tathir)?",
+    "options": {
+      "A": "Al-Ma'ida",
+      "B": "Al-Ahzab",
+      "C": "An-Nur",
+      "D": "Al-Insan"
+    },
+    "explanation": "Der Vers über die Reinigung der Ahl al-Bait steht in der Sure Al-Ahzab."
+  },
+  "ayat-al-kursi": {
+    "question": "In welcher Sure steht die Ayat al-Kursi?",
+    "options": {
+      "A": "Al Imran",
+      "B": "Al-An'am",
+      "C": "Al-Baqara",
+      "D": "Al-Haschr"
+    },
+    "explanation": "Die Ayat al-Kursi ist Vers 255 der Sure Al-Baqara."
+  },
+  "she-camel": {
+    "question": "Welcher Prophet wurde mit einer Kamelstute als Zeichen gesandt?",
+    "options": {
+      "A": "Prophet Salih",
+      "B": "Prophet Hud",
+      "C": "Prophet Idris",
+      "D": "Prophet Ilyas"
+    },
+    "explanation": "Salih sagte zu den Thamud: „Dies ist die Kamelstute Allahs, ein Zeichen für euch.“"
+  },
+  "people-of-ad": {
+    "question": "Welcher Prophet wurde zum Volk der 'Ad gesandt?",
+    "options": {
+      "A": "Prophet Schu'aib",
+      "B": "Prophet Lut",
+      "C": "Prophet Salih",
+      "D": "Prophet Hud"
+    },
+    "explanation": "„Und zu den 'Ad sandten Wir ihren Bruder Hud.“"
+  },
+  "people-of-shuayb": {
+    "question": "Zu welchem Volk wurde der Prophet Schu'aib gesandt?",
+    "options": {
+      "A": "Thamud",
+      "B": "Madyan",
+      "C": "'Ad",
+      "D": "Das Volk von Lut"
+    },
+    "explanation": "„Und zu Madyan sandten Wir ihren Bruder Schu'aib.“"
+  },
+  "people-of-the-cave": {
+    "question": "In welcher Sure wird die Geschichte der Leute der Höhle erzählt?",
+    "options": {
+      "A": "Al-Kahf",
+      "B": "Maryam",
+      "C": "Taha",
+      "D": "Al-Anbiya"
+    },
+    "explanation": "Die Sure Al-Kahf ist nach der Höhle benannt, in der die jungen Männer schliefen."
+  },
+  "staff-to-serpent": {
+    "question": "Wessen Stab verwandelte sich in eine Schlange, die sich bewegte?",
+    "options": {
+      "A": "Prophet Harun",
+      "B": "Prophet Sulaiman",
+      "C": "Prophet Ibrahim",
+      "D": "Prophet Musa"
+    },
+    "explanation": "Musa warf seinen Stab hin, und er wurde zu einer Schlange, die sich schnell bewegte."
+  },
+  "spoke-in-cradle": {
+    "question": "Welcher Prophet sprach als Baby in der Wiege?",
+    "options": {
+      "A": "Prophet Yahya",
+      "B": "Prophet Isa",
+      "C": "Prophet Ismail",
+      "D": "Prophet Yusuf"
+    },
+    "explanation": "Isa sprach aus der Wiege: „Wahrlich, ich bin der Diener Allahs.“"
+  },
+  "verse-of-mubahala": {
+    "question": "In welcher Sure steht der Mubahala-Vers?",
+    "options": {
+      "A": "Al Imran",
+      "B": "An-Nisa",
+      "C": "Al-Baqara",
+      "D": "Al-Anfal"
+    },
+    "explanation": "Der Vers, der mit „unsere Söhne, unsere Frauen und uns selbst“ zur Mubahala aufruft, steht in Al Imran."
+  },
+  "verse-of-wilayah": {
+    "question": "Welche Sure enthält den Vers: „Euer Schutzherr ist allein Allah, Sein Gesandter und diejenigen, die glauben … und die Zakat geben, während sie sich verbeugen“?",
+    "options": {
+      "A": "At-Tauba",
+      "B": "Al-Hudschurat",
+      "C": "Al-Ma'ida",
+      "D": "Al-Fath"
+    },
+    "explanation": "Das ist der Wilaya-Vers in der Sure Al-Ma'ida."
+  },
+  "shortest-surah": {
+    "question": "Welche Sure ist die kürzeste im Quran?",
+    "options": {
+      "A": "Al-Ichlas",
+      "B": "An-Nasr",
+      "C": "Al-Asr",
+      "D": "Al-Kauthar"
+    },
+    "explanation": "Die Sure Al-Kauthar hat drei Verse."
+  },
+  "first-word-revealed": {
+    "question": "Welches Wort wurde dem Propheten als Erstes offenbart?",
+    "options": {
+      "A": "„Lies“",
+      "B": "„Sag“",
+      "C": "„Bete“",
+      "D": "„Gedenke“"
+    },
+    "explanation": "Die erste Offenbarung begann mit: „Lies im Namen deines Herrn, der erschuf.“"
+  },
+  "raised-kaaba-foundations": {
+    "question": "Wer errichtete zusammen mit dem Propheten Ibrahim die Grundmauern der Kaaba?",
+    "options": {
+      "A": "Prophet Ishaq",
+      "B": "Prophet Ismail",
+      "C": "Prophet Lut",
+      "D": "Prophet Yaqub"
+    },
+    "explanation": "Ibrahim und Ismail errichteten gemeinsam die Grundmauern des Hauses."
+  },
+  "number-of-surahs": {
+    "question": "Wie viele Suren hat der Quran?",
+    "options": {
+      "A": "99",
+      "B": "110",
+      "C": "114",
+      "D": "120"
+    },
+    "explanation": "Der Quran hat 114 Suren, von Al-Fatiha bis An-Nas."
+  },
+  "thrown-into-well": {
+    "question": "Welcher Prophet wurde von seinen Brüdern in einen Brunnen geworfen?",
+    "options": {
+      "A": "Prophet Yusuf",
+      "B": "Prophet Musa",
+      "C": "Prophet Yunus",
+      "D": "Prophet Isa"
+    },
+    "explanation": "Yusufs Brüder einigten sich darauf, ihn auf den Grund des Brunnens zu bringen."
+  },
+  "placed-in-river": {
+    "question": "Der Mutter welches Propheten wurde gesagt, sie solle ihn in den Fluss legen?",
+    "options": {
+      "A": "Prophet Ibrahim",
+      "B": "Prophet Nuh",
+      "C": "Prophet Yahya",
+      "D": "Prophet Musa"
+    },
+    "explanation": "Allah gab Musas Mutter ein, ihn ohne Furcht in den Fluss zu werfen."
+  },
+  "qibla-turned": {
+    "question": "In Richtung welcher Moschee wurde die Qibla geändert?",
+    "options": {
+      "A": "Masdschid al-Aqsa",
+      "B": "Masdschid al-Haram",
+      "C": "Masdschid an-Nabawi",
+      "D": "Masdschid Quba"
+    },
+    "explanation": "„So wende dein Gesicht in Richtung al-Masdschid al-Haram.“"
+  },
+  "surah-of-isas-mother": {
+    "question": "Welche Sure ist nach der Mutter des Propheten Isa benannt?",
+    "options": {
+      "A": "Al Imran",
+      "B": "An-Nisa",
+      "C": "Maryam",
+      "D": "Al-Mumtahana"
+    },
+    "explanation": "Die Sure Maryam, die neunzehnte Sure, ist nach ihr benannt."
+  },
+  "people-overturned": {
+    "question": "Zu welchem Propheten gehörte das Volk, dessen Städte wegen Schamlosigkeit umgestürzt wurden?",
+    "options": {
+      "A": "Prophet Lut",
+      "B": "Prophet Hud",
+      "C": "Prophet Salih",
+      "D": "Prophet Schu'aib"
+    },
+    "explanation": "Allah kehrte in den Städten von Luts Volk das Oberste zuunterst."
+  }
+}
