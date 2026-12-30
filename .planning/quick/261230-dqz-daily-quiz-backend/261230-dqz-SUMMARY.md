@@ -6,8 +6,8 @@ status: complete
 
 # Quick Task 261230-dqz: Daily quiz backend, summary
 
-Built to the plan with no deviations from the locked decisions. Not pushed, and no shared
-database was migrated or seeded.
+Built to the plan with no deviations from the locked decisions. The shared dev database was
+migrated and seeded on 2026-12-30 (dates through 2027-01-26). Not deployed; production is untouched.
 
 ## Evidence (2026-12-30)
 
@@ -19,7 +19,7 @@ database was migrated or seeded.
 - Every Arabic Quran quotation matches the verse text from Quran.com. All six translations
   were reviewed against the English; no native speaker has reviewed them.
 
-## Before deploying
+## Before deploying to production
 
 1. `alembic upgrade head`, before the new code starts: `DELETE /account/me` needs the table.
 2. `python scripts/seed_daily_quiz.py`, check the host and the plan, then `--apply`.
