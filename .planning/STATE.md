@@ -102,6 +102,7 @@ None.
 | fast | DEE-72 follow-up: CLAUDE.md model defaults -> Sonnet/Haiku 5.5, plus 5.5 request-settings notes | 2026-12-05 | (this commit) | Complete | - |
 | 261214-sqx | Fix outdated test mocks: streaming pipeline tests to async history/persistence + async Quran tool; primer tests to lesson_crud/primers_model, filter=True, capped-similarity scoring (test-only, 9 failures fixed) | 2026-12-15 | f415dc1 | Complete (full suite 648 passed; 3 remaining are wall-clock concurrency gates) | [261214-sqx-fix-outdated-test-mocks-in-streaming-pip](./quick/261214-sqx-fix-outdated-test-mocks-in-streaming-pip/) |
 | 261229-six | Fix access-control gaps: JWT exp/iss/aud/nbf enforced, admin-only quiz authoring and /admin/memory, body user_id and chat history key bound to the token's sub | 2026-12-29 | c1dcb7e | Complete (full suite 1032 passed; 5 remaining are the known wall-clock concurrency tests) | [261229-six-fix-access-control-gaps-in-backend-route](./quick/261229-six-fix-access-control-gaps-in-backend-route/) |
+| 261230-dqz | Daily quiz backend: question per date, six translations, final first answer, streaks, seed script | 2026-12-30 | e9f50b0 | Complete (not migrated, seeded or deployed anywhere shared) | [261230-dqz-daily-quiz-backend](./quick/261230-dqz-daily-quiz-backend/) |
 
 ## Session Continuity
 
