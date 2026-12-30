@@ -1,0 +1,366 @@
+[
+  {
+    "key": "sea-parted",
+    "question": "Allah parted the sea for which prophet?",
+    "options": {
+      "A": "Prophet Isa",
+      "B": "Prophet Nuh",
+      "C": "Prophet Musa",
+      "D": "Prophet Ibrahim"
+    },
+    "correct": "C",
+    "explanation": "Allah inspired Musa to strike the sea with his staff, and it parted.",
+    "source": "Quran 26:63"
+  },
+  {
+    "key": "swallowed-by-fish",
+    "question": "Which prophet was swallowed by a great fish?",
+    "options": {
+      "A": "Prophet Yunus",
+      "B": "Prophet Yusuf",
+      "C": "Prophet Ayyub",
+      "D": "Prophet Lut"
+    },
+    "correct": "A",
+    "explanation": "Yunus was swallowed by the fish and glorified Allah until he was released.",
+    "source": "Quran 37:139–144"
+  },
+  {
+    "key": "built-the-ark",
+    "question": "Which prophet was commanded to build the Ark?",
+    "options": {
+      "A": "Prophet Hud",
+      "B": "Prophet Nuh",
+      "C": "Prophet Salih",
+      "D": "Prophet Shu'ayb"
+    },
+    "correct": "B",
+    "explanation": "Allah told Nuh to build the Ark under His eyes and His inspiration.",
+    "source": "Quran 11:37"
+  },
+  {
+    "key": "surah-without-bismillah",
+    "question": "Which surah does not begin with “Bismillah”?",
+    "options": {
+      "A": "Al-Fatiha",
+      "B": "Al-Kahf",
+      "C": "Yasin",
+      "D": "At-Tawbah"
+    },
+    "correct": "D",
+    "explanation": "Surah At-Tawbah, the ninth surah, is the only one that opens without it.",
+    "source": "Quran 9:1"
+  },
+  {
+    "key": "fire-made-cool",
+    "question": "The fire was made cool and safe for which prophet?",
+    "options": {
+      "A": "Prophet Ibrahim",
+      "B": "Prophet Musa",
+      "C": "Prophet Dawud",
+      "D": "Prophet Ismail"
+    },
+    "correct": "A",
+    "explanation": "Allah said: “O fire, be coolness and safety upon Ibrahim.”",
+    "source": "Quran 21:69"
+  },
+  {
+    "key": "ant-warning",
+    "question": "Which prophet heard an ant warning the other ants?",
+    "options": {
+      "A": "Prophet Dawud",
+      "B": "Prophet Yahya",
+      "C": "Prophet Sulayman",
+      "D": "Prophet Zakariya"
+    },
+    "correct": "C",
+    "explanation": "Sulayman smiled at the ant's words and thanked Allah.",
+    "source": "Quran 27:18–19"
+  },
+  {
+    "key": "zabur-scripture",
+    "question": "Which scripture was given to Prophet Dawud?",
+    "options": {
+      "A": "The Tawrat",
+      "B": "The Zabur",
+      "C": "The Injil",
+      "D": "The Suhuf"
+    },
+    "correct": "B",
+    "explanation": "“And to Dawud We gave the Zabur.”",
+    "source": "Quran 4:163"
+  },
+  {
+    "key": "month-quran-sent-down",
+    "question": "In which month was the Quran sent down?",
+    "options": {
+      "A": "Muharram",
+      "B": "Rajab",
+      "C": "Sha'ban",
+      "D": "Ramadan"
+    },
+    "correct": "D",
+    "explanation": "“The month of Ramadan, in which the Quran was revealed.”",
+    "source": "Quran 2:185"
+  },
+  {
+    "key": "laylat-al-qadr",
+    "question": "Laylat al-Qadr is better than how many months?",
+    "options": {
+      "A": "A thousand",
+      "B": "A hundred",
+      "C": "Seventy",
+      "D": "Twelve"
+    },
+    "correct": "A",
+    "explanation": "“The Night of Decree is better than a thousand months.”",
+    "source": "Quran 97:3"
+  },
+  {
+    "key": "ayat-al-tathir",
+    "question": "Which surah contains the Verse of Purification (Ayat al-Tathir)?",
+    "options": {
+      "A": "Al-Ma'idah",
+      "B": "Al-Ahzab",
+      "C": "An-Nur",
+      "D": "Al-Insan"
+    },
+    "correct": "B",
+    "explanation": "The verse about the purification of the Ahl al-Bayt is in Surah Al-Ahzab.",
+    "source": "Quran 33:33"
+  },
+  {
+    "key": "ayat-al-kursi",
+    "question": "Ayat al-Kursi is found in which surah?",
+    "options": {
+      "A": "Al-Imran",
+      "B": "Al-An'am",
+      "C": "Al-Baqarah",
+      "D": "Al-Hashr"
+    },
+    "correct": "C",
+    "explanation": "Ayat al-Kursi is verse 255 of Surah Al-Baqarah.",
+    "source": "Quran 2:255"
+  },
+  {
+    "key": "she-camel",
+    "question": "Which prophet was sent with a she-camel as a sign?",
+    "options": {
+      "A": "Prophet Salih",
+      "B": "Prophet Hud",
+      "C": "Prophet Idris",
+      "D": "Prophet Ilyas"
+    },
+    "correct": "A",
+    "explanation": "Salih told Thamud: “This is the she-camel of Allah, a sign for you.”",
+    "source": "Quran 7:73"
+  },
+  {
+    "key": "people-of-ad",
+    "question": "Which prophet was sent to the people of 'Ad?",
+    "options": {
+      "A": "Prophet Shu'ayb",
+      "B": "Prophet Lut",
+      "C": "Prophet Salih",
+      "D": "Prophet Hud"
+    },
+    "correct": "D",
+    "explanation": "“And to 'Ad, We sent their brother Hud.”",
+    "source": "Quran 7:65"
+  },
+  {
+    "key": "people-of-shuayb",
+    "question": "Prophet Shu'ayb was sent to which people?",
+    "options": {
+      "A": "Thamud",
+      "B": "Madyan",
+      "C": "'Ad",
+      "D": "The people of Lut"
+    },
+    "correct": "B",
+    "explanation": "“And to Madyan, We sent their brother Shu'ayb.”",
+    "source": "Quran 7:85"
+  },
+  {
+    "key": "people-of-the-cave",
+    "question": "The story of the People of the Cave is told in which surah?",
+    "options": {
+      "A": "Al-Kahf",
+      "B": "Maryam",
+      "C": "Taha",
+      "D": "Al-Anbiya"
+    },
+    "correct": "A",
+    "explanation": "Surah Al-Kahf is named after the cave where the youths slept.",
+    "source": "Quran 18:9–26"
+  },
+  {
+    "key": "staff-to-serpent",
+    "question": "Whose staff turned into a moving serpent?",
+    "options": {
+      "A": "Prophet Harun",
+      "B": "Prophet Sulayman",
+      "C": "Prophet Ibrahim",
+      "D": "Prophet Musa"
+    },
+    "correct": "D",
+    "explanation": "Musa threw down his staff, and it became a snake, moving swiftly.",
+    "source": "Quran 20:20"
+  },
+  {
+    "key": "spoke-in-cradle",
+    "question": "Which prophet spoke as a baby in the cradle?",
+    "options": {
+      "A": "Prophet Yahya",
+      "B": "Prophet Isa",
+      "C": "Prophet Ismail",
+      "D": "Prophet Yusuf"
+    },
+    "correct": "B",
+    "explanation": "Isa spoke from the cradle: “Indeed, I am the servant of Allah.”",
+    "source": "Quran 19:29–30"
+  },
+  {
+    "key": "verse-of-mubahala",
+    "question": "The Verse of Mubahala is in which surah?",
+    "options": {
+      "A": "Al-Imran",
+      "B": "An-Nisa",
+      "C": "Al-Baqarah",
+      "D": "Al-Anfal"
+    },
+    "correct": "A",
+    "explanation": "The verse calling for mubahala with “our sons, our women and ourselves” is in Al-Imran.",
+    "source": "Quran 3:61"
+  },
+  {
+    "key": "verse-of-wilayah",
+    "question": "Which surah contains the verse: “Your guardian is only Allah, His Messenger and those who believe… who give zakat while bowing”?",
+    "options": {
+      "A": "At-Tawbah",
+      "B": "Al-Hujurat",
+      "C": "Al-Ma'idah",
+      "D": "Al-Fath"
+    },
+    "correct": "C",
+    "explanation": "This is the Verse of Wilayah in Surah Al-Ma'idah.",
+    "source": "Quran 5:55"
+  },
+  {
+    "key": "shortest-surah",
+    "question": "Which is the shortest surah of the Quran?",
+    "options": {
+      "A": "Al-Ikhlas",
+      "B": "An-Nasr",
+      "C": "Al-Asr",
+      "D": "Al-Kawthar"
+    },
+    "correct": "D",
+    "explanation": "Surah Al-Kawthar has three verses.",
+    "source": "Quran 108"
+  },
+  {
+    "key": "first-word-revealed",
+    "question": "What was the first word revealed to the Prophet?",
+    "options": {
+      "A": "“Read”",
+      "B": "“Say”",
+      "C": "“Pray”",
+      "D": "“Remember”"
+    },
+    "correct": "A",
+    "explanation": "The first revelation began: “Read in the name of your Lord who created.”",
+    "source": "Quran 96:1"
+  },
+  {
+    "key": "raised-kaaba-foundations",
+    "question": "Who raised the foundations of the Kaaba with Prophet Ibrahim?",
+    "options": {
+      "A": "Prophet Ishaq",
+      "B": "Prophet Ismail",
+      "C": "Prophet Lut",
+      "D": "Prophet Yaqub"
+    },
+    "correct": "B",
+    "explanation": "Ibrahim and Ismail raised the foundations of the House together.",
+    "source": "Quran 2:127"
+  },
+  {
+    "key": "number-of-surahs",
+    "question": "How many surahs are in the Quran?",
+    "options": {
+      "A": "99",
+      "B": "110",
+      "C": "114",
+      "D": "120"
+    },
+    "correct": "C",
+    "explanation": "The Quran has 114 surahs, from Al-Fatiha to An-Nas.",
+    "source": "Quran 1–114"
+  },
+  {
+    "key": "thrown-into-well",
+    "question": "Which prophet was thrown into a well by his brothers?",
+    "options": {
+      "A": "Prophet Yusuf",
+      "B": "Prophet Musa",
+      "C": "Prophet Yunus",
+      "D": "Prophet Isa"
+    },
+    "correct": "A",
+    "explanation": "Yusuf's brothers agreed to put him in the bottom of the well.",
+    "source": "Quran 12:15"
+  },
+  {
+    "key": "placed-in-river",
+    "question": "Which prophet's mother was told to place him in the river?",
+    "options": {
+      "A": "Prophet Ibrahim",
+      "B": "Prophet Nuh",
+      "C": "Prophet Yahya",
+      "D": "Prophet Musa"
+    },
+    "correct": "D",
+    "explanation": "Allah inspired Musa's mother to cast him into the river without fear.",
+    "source": "Quran 28:7"
+  },
+  {
+    "key": "qibla-turned",
+    "question": "Toward which mosque was the Qibla turned?",
+    "options": {
+      "A": "Masjid al-Aqsa",
+      "B": "Masjid al-Haram",
+      "C": "Masjid an-Nabawi",
+      "D": "Masjid Quba"
+    },
+    "correct": "B",
+    "explanation": "“So turn your face toward al-Masjid al-Haram.”",
+    "source": "Quran 2:144"
+  },
+  {
+    "key": "surah-of-isas-mother",
+    "question": "Which surah is named after the mother of Prophet Isa?",
+    "options": {
+      "A": "Al-Imran",
+      "B": "An-Nisa",
+      "C": "Maryam",
+      "D": "Al-Mumtahanah"
+    },
+    "correct": "C",
+    "explanation": "Surah Maryam, the nineteenth surah, is named after her.",
+    "source": "Quran 19"
+  },
+  {
+    "key": "people-overturned",
+    "question": "Which prophet's people were overturned for their indecency?",
+    "options": {
+      "A": "Prophet Lut",
+      "B": "Prophet Hud",
+      "C": "Prophet Salih",
+      "D": "Prophet Shu'ayb"
+    },
+    "correct": "A",
+    "explanation": "Allah turned the towns of Lut's people upside down.",
+    "source": "Quran 11:82"
+  }
+]
