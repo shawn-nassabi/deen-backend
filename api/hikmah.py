@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from core import pipeline
 from core.auth import auth
+from core.authz import require_admin
 from core.context import correlation_id as correlation_id_ctx
 from core.logging_config import setup_logging
 from core.sentry import bind_sentry_scope
@@ -29,6 +30,9 @@ from services.hikmah_quiz_service import (
 setup_logging()
 logger = logging.getLogger("api.hikmah")
 
+# Every route needs a signed-in user. Quiz authoring (create/update/delete, and
+# the reads made for it) additionally needs an admin listed in ADMIN_USER_IDS
+# (see core/authz.py).
 hikmah_router = APIRouter(
     prefix="/hikmah",
     tags=["hikmah"]
@@ -155,7 +159,7 @@ async def submit_page_quiz_answer(
 def create_page_quiz_question(
     lesson_content_id: int,
     request: QuizQuestionCreateRequest,
-    credentials: JWTAuthorizationCredentials = Depends(auth),
+    _admin: str = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Create one quiz question (with choices) for a lesson page."""
@@ -182,7 +186,7 @@ def create_page_quiz_question(
 def list_page_quiz_questions_admin(
     lesson_content_id: int,
     include_inactive: bool = Query(False),
-    credentials: JWTAuthorizationCredentials = Depends(auth),
+    _admin: str = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """List quiz questions for authoring (optionally including inactive questions)."""
@@ -212,7 +216,7 @@ def list_page_quiz_questions_admin(
 def get_page_quiz_question(
     lesson_content_id: int,
     question_id: int,
-    credentials: JWTAuthorizationCredentials = Depends(auth),
+    _admin: str = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Get one quiz question for authoring."""
@@ -246,7 +250,7 @@ def replace_page_quiz_question(
     lesson_content_id: int,
     question_id: int,
     request: QuizQuestionPutRequest,
-    credentials: JWTAuthorizationCredentials = Depends(auth),
+    _admin: str = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Replace question metadata and choices."""
@@ -282,7 +286,7 @@ def patch_page_quiz_question(
     lesson_content_id: int,
     question_id: int,
     request: QuizQuestionPatchRequest,
-    credentials: JWTAuthorizationCredentials = Depends(auth),
+    _admin: str = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Patch question metadata only."""
@@ -319,7 +323,7 @@ def patch_page_quiz_question(
 def delete_page_quiz_question(
     lesson_content_id: int,
     question_id: int,
-    credentials: JWTAuthorizationCredentials = Depends(auth),
+    _admin: str = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Hard delete a quiz question and cascaded children."""
